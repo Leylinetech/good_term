@@ -10,6 +10,7 @@
 - After a viewing is booked, the landlord can offer the place with the rent and dates. The renter accepts the terms, and the two sign a lease outside the app. Then each confirms the place is rented, in either order. Once both have, the shared home is created and opens for both, the listing closes, and everyone else is told. Until then either person can step back.
 - Landlords choose whether a listing shows their track record, including how many enquiries they answered on time. Renters choose whether to include theirs. It is all or nothing, and the other side is not warned when it's missing.
 - Every listing has a province, and its rules apply to viewing times, the lease and the shared home. Wording that plainly turns a group of people away is refused.
+- Whoever lists a place must say that they own it, or that the owner agreed they can rent it out. The answer and its date are kept, and renters see it with a note that nobody has checked it. Listings from before this was added ask their owner to confirm.
 - Listings show places, never renters. Nobody can search for a person.
 
 ## Safety

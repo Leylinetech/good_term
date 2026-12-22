@@ -11,6 +11,8 @@ const TORONTO = ['Downtown', 'Midtown', 'East End', 'West End', 'East York', 'Yo
 export const fair = (s) => { const found = shutsOut(s); if (found) fail(`"${found}" could turn people away unfairly, so please reword it. ${FAIR}`); return s; };
 export const KINDS = ['Apartment', 'Condo', 'House', 'Part of a house', 'Basement apartment', 'Townhouse'];
 export const INCLUDED = ['Heat', 'Water', 'Electricity', 'Internet', 'Air conditioning', 'Laundry in the home', 'Laundry in the building', 'Parking', 'Dishwasher', 'Balcony or yard', 'Step-free entrance'];
+/** What the person listing says about their right to rent the place out. Nobody checks it. */
+export const RIGHTS = { own: 'I own this place', allowed: "The owner agreed that I can rent it out" };
 export const REASONS = ['It looks like a scam', "It isn't available or doesn't exist", 'It shuts out or insults a group of people', 'Something else'];
 export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3, SIGNING = 7, CLAIM = 7;
 const MAX_OPEN = 5, SHOWN_DAYS = 45, HOLD_AT = 3;
@@ -32,7 +34,8 @@ export function createListings(core) {
   const dayOf = (e) => localDay(now(), zoneOf(e.listing_id));
   /** The date in the last province to reach it, so totals never count someone late too soon. */
   const lastDay = () => localDay(now(), RULES.BC.zone);
-  const parsed = (l) => ({ ...l, ...placed(l), included: JSON.parse(l.included), sample: Boolean(db.get('SELECT 1 FROM listing_samples WHERE listing_id=?', l.id)), photos: db.all('SELECT id FROM listing_photos WHERE listing_id=? ORDER BY id', l.id).map((p) => p.id) });
+  const setRight = (id, basis) => db.run('INSERT INTO listing_rights VALUES(?,?,?) ON CONFLICT(listing_id) DO UPDATE SET basis=excluded.basis, at=excluded.at WHERE basis<>excluded.basis', id, Object.hasOwn(RIGHTS, basis ?? '') ? basis : fail('Please confirm that you own this place or are allowed to rent it out.'), now());
+  const parsed = (l) => ({ ...l, ...placed(l), basis: db.get('SELECT basis FROM listing_rights WHERE listing_id=?', l.id)?.basis ?? null, included: JSON.parse(l.included), sample: Boolean(db.get('SELECT 1 FROM listing_samples WHERE listing_id=?', l.id)), photos: db.all('SELECT id FROM listing_photos WHERE listing_id=? ORDER BY id', l.id).map((p) => p.id) });
   function placed(l) { const province = provinceOf(l.id); return { province, today: localDay(now(), rulesFor(province).zone), where: `${l.area}${province === DEFAULT && TORONTO.includes(l.area) ? ', Toronto' : ''}, ${rulesFor(province).name}` }; }
   const visible = (l) => l.status === 'open' && !l.held && l.expires >= today();
   const owned = (id, userId) => { const l = get(id); return l?.user_id === userId ? l : fail('That listing is not available.'); };
@@ -48,7 +51,7 @@ export function createListings(core) {
   }
   const publish = (userId, f) => db.tx(() => {
     if (db.get("SELECT count(*) n FROM listings WHERE user_id=? AND status IN ('open','offered') AND id NOT IN (SELECT listing_id FROM listing_samples)", userId).n >= MAX_OPEN) fail(`You can have up to ${MAX_OPEN} listings at once.`);
-    return insert(userId, f);
+    const id = insert(userId, f); setRight(id, f.basis); return id;
   });
   const insert = (userId, f) => {
     const n = fields(f), keys = Object.keys(n);
@@ -59,7 +62,7 @@ export function createListings(core) {
   const edit = (id, userId, f) => db.tx(() => {
     live(owned(id, userId)); const n = fields(f);
     if (f.province !== provinceOf(id) && db.get(`SELECT 1 FROM enquiries WHERE listing_id=? AND stage IN ${ACTIVE}`, id)) fail('People are already asking about this place, so the province can\'t change. Take it down and list it again.');
-    db.run(`UPDATE listings SET ${Object.keys(n).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(n), id); setPlace(id, f.province);
+    db.run(`UPDATE listings SET ${Object.keys(n).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(n), id); setPlace(id, f.province); setRight(id, f.basis);
   });
   const renew = (id, userId) => { live(owned(id, userId)); db.run('UPDATE listings SET expires=? WHERE id=?', addDays(today(), SHOWN_DAYS), id); };
   const room = (id, userId) => { live(owned(id, userId)); return MAX_PHOTOS - db.get('SELECT count(*) n FROM listing_photos WHERE listing_id=?', id).n; };
@@ -239,7 +242,7 @@ export function createListings(core) {
   /** Deletes one listing and all that hangs on it. Returns its photo files. */
   function erase(id) {
     db.all('SELECT * FROM enquiries WHERE listing_id=?', id).forEach(wipe); const keys = db.all('SELECT key FROM listing_photos WHERE listing_id=?', id).map((p) => p.key);
-    for (const t of ['listing_photos', 'listing_reports', 'listing_samples', 'listing_places']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, id);
+    for (const t of ['listing_photos', 'listing_reports', 'listing_samples', 'listing_places', 'listing_rights']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, id);
     db.run('DELETE FROM listings WHERE id=?', id); return keys;
   }
   // ---- Made-up places for testing ----

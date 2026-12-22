@@ -35,6 +35,7 @@ Deposit limits, lease forms, rent increase notice and limits, and what happens w
 
 ## Still to check
 
+- **Real estate licensing.** Owners can generally rent out their own place without an agent, though this is unconfirmed for Manitoba, New Brunswick and PEI. Whether Good Terms itself needs a licence is a question for the lawyer, province by province. Until then: no commissions, no fees per lease, no holding deposits or rent, no paid referrals to agents, and no choosing or negotiating on anyone's behalf.
 - Consumer reporting law outside Ontario, for references and shared records.
 - Privacy law: Alberta and BC have their own private-sector laws. The federal one covers most others.
 - Seven days' notice for routine repairs in New Brunswick is explained, not enforced.

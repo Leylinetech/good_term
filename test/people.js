@@ -29,7 +29,7 @@ export function setup(options) {
   return { app, core, db, sent, person, pair, files, mailer, days: (n) => { t += n * 864e5; } };
 }
 
-export const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', province: 'ON', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
+export const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', province: 'ON', basis: 'own', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
 /** Dan has listed a place, and May might want it. */
 export async function market(options) {
   const s = setup(options), join = async (n) => { const p = s.person(); await p.post('/signup', { name: `${n} Smith`, email: `${n.toLowerCase()}@example.test`, password: 'long enough 1' }); return p; };

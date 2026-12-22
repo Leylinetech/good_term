@@ -73,4 +73,5 @@ CREATE TABLE IF NOT EXISTS enquiry_marks(
 CREATE INDEX IF NOT EXISTS enquiry_marks_user ON enquiry_marks(user_id);
 CREATE TABLE IF NOT EXISTS home_places(home_id INTEGER PRIMARY KEY REFERENCES homes(id), province TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS listing_places(listing_id INTEGER PRIMARY KEY REFERENCES listings(id), province TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS listing_rights(listing_id INTEGER PRIMARY KEY REFERENCES listings(id), basis TEXT NOT NULL, at INTEGER NOT NULL);
 `;

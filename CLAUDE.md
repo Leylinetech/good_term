@@ -7,6 +7,7 @@
 - When provinces differ, follow the place where the home is. When a rule is unclear, choose the more careful option and say so in `docs/rental-rules.md`.
 - Don't open a province or territory (`open: true`) until its rules are in place and tested. Quebec also needs a French version.
 - Never present the app as legal advice, a legal notice, or a lease.
+- Before adding fees, payments, deposits, referrals or tenant screening, check real estate licensing. See `docs/rental-rules.md`.
 - New features that collect or share details about people need a look at privacy, human rights and consumer reporting law first.
 
 Run `npm test` before pushing. New test files also go in the list in `test/cloudflare.test.js`.

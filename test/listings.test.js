@@ -114,3 +114,10 @@ test('a landlord can end things after making an offer', async () => {
   const s = await market(), at = await s.ask(s.may); await s.step(s.dan, at, 'accept', { slot: 0 }); await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' }); await s.step(s.may, at, 'agree');
   assert.equal((await s.step(s.dan, at, 'decline')).status, 303); assert.match((await s.may.get(at)).text, /won&#39;t work out|won't work out/); assert.equal((await s.step(s.may, at, 'confirm')).status, 400); assert.match((await s.may.get('/listings')).text, /Sunny/);
 });
+test('whoever lists a place confirms their right to rent it out, and renters see it', async () => {
+  const s = await market(), { basis, ...without } = PLACE; assert.equal(basis, 'own'); assert.match((await s.may.get(s.place)).text, /Dan says they own this place\. Good Terms hasn.*t checked/);
+  for (const bad of [without, { ...PLACE, basis: 'maybe' }, { ...PLACE, basis: 'constructor' }]) assert.match((await s.dan.post('/listings/new', bad)).text, /confirm that you own/); assert.equal(s.db.get('SELECT count(*) n FROM listings').n, 1, 'nothing is half saved');
+  assert.equal((await s.dan.post(`${s.place}/edit`, without)).status, 400); assert.equal((await s.dan.post(`${s.place}/edit`, { ...PLACE, basis: 'allowed' })).status, 303); assert.match((await s.may.get(s.place)).text, /the owner agreed that they can rent it out/);
+  s.db.run('DELETE FROM listing_rights'); assert.match((await s.dan.get(s.place)).text, /Confirm that you own this place/); assert.ok(!/own this place/.test((await s.may.get(s.place)).text), 'renters are not shown a claim nobody made');
+  await s.dan.post(`${s.place}/edit`, PLACE); await s.dan.post('/account/delete', { password: 'long enough 1' }); assert.equal(s.db.get('SELECT count(*) n FROM listing_rights').n, 0);
+});
