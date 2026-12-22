@@ -8,10 +8,14 @@ export const AREAS = ['Downtown', 'Midtown', 'East End', 'West End', 'East York'
 export const KINDS = ['Apartment', 'Condo', 'House', 'Part of a house', 'Basement apartment', 'Townhouse'];
 export const INCLUDED = ['Heat', 'Water', 'Electricity', 'Internet', 'Air conditioning', 'Laundry in the home', 'Laundry in the building', 'Parking', 'Dishwasher', 'Balcony or yard', 'Step-free entrance'];
 export const REASONS = ['It looks like a scam', "It isn't available or doesn't exist", 'It shuts out or insults a group of people', 'Something else'];
-export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3;
+export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3, SIGNING = 7;
 const MAX_OPEN = 5, SHOWN_DAYS = 45, HOLD_AT = 3;
 const TURN = { reply: 'landlord', choose: 'renter', offered: 'renter' };
-export const turnOf = (e) => TURN[e.stage] ?? null;
+const offerOf = (e) => (typeof e.offer === 'string' ? JSON.parse(e.offer) : e.offer) ?? {};
+/** The renter took the offer. Both now sign the lease and confirm the place is rented. */
+export const isSigning = (e) => e.stage === 'offered' && Boolean(offerOf(e).agreed);
+/** Whose answer is awaited. Both people, while neither has confirmed. */
+export const turnsOf = (e) => (isSigning(e) ? ['landlord', 'renter'].filter((r) => !offerOf(e)[r]) : e.stage in TURN ? [TURN[e.stage]] : []);
 export const isActive = (e) => e.stage in TURN || e.stage === 'viewing';
 const ACTIVE = "('reply','choose','viewing','offered')";
 
@@ -76,7 +80,7 @@ export function createListings(core) {
   // ---- Enquiries ----
   const say = (e, userId, body, step = 0) => { db.run('INSERT INTO enquiry_messages(enquiry_id,user_id,step,body,at) VALUES(?,?,?,?,?)', e.id, userId, step, body, now()); db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', e.id); };
   const go = (e, stage, more = {}) => {
-    const due = stage in TURN ? addDays(today(), stage === 'choose' ? 2 : REPLY) : null, n = { slots: e.slots, slot: null, offer: null, home_id: e.home_id, ...more };
+    const due = stage in TURN ? addDays(today(), more.days ?? (stage === 'choose' ? 2 : REPLY)) : null, n = { slots: e.slots, slot: null, offer: null, home_id: e.home_id, ...more };
     db.run('UPDATE enquiries SET stage=?, due=?, seq=seq+1, slots=?, slot=?, offer=?, home_id=? WHERE id=?', stage, due, n.slots, n.slot, n.offer, n.home_id, e.id);
   };
   const answer = (id) => db.run('UPDATE enquiries SET answered=? WHERE id=? AND answered IS NULL', today(), id);
@@ -106,7 +110,7 @@ export function createListings(core) {
     pick: { role: 'renter', at: ['choose'], run: book },
     offer: { role: 'landlord', at: ['reply', 'viewing'], run: suggest('choose') },
     others: { role: 'renter', at: ['choose', 'viewing'], run: suggest('reply') },
-    decline: { role: 'landlord', at: ['reply', 'choose', 'viewing'], run(e, u) { go(e, 'declined'); say(e, u, "said it won't work out this time", 1); } },
+    decline: { role: 'landlord', at: ['reply', 'choose', 'viewing', 'offered'], run(e, u, f, l) { go(e, 'declined'); say(e, u, "said it won't work out this time", 1); if (e.stage === 'offered') reopen(l); } },
     withdraw: { role: 'renter', at: ['reply', 'choose', 'viewing', 'offered'], run(e, u, f, l) {
       if (!e.answered && today() <= e.first_due) db.run('UPDATE enquiries SET first_due=NULL WHERE id=?', e.id); // the landlord still had time
       go(e, 'withdrawn'); say(e, u, 'is no longer looking at this place', 1); if (e.stage === 'offered') reopen(l); } },
@@ -116,20 +120,30 @@ export function createListings(core) {
       if (lease_end && lease_end <= today()) fail('Please choose a lease end date that is still ahead.');
       go(e, 'offered', { slot: e.slot, offer: JSON.stringify({ rent_cents, rent_day, lease_end }) }); db.run("UPDATE listings SET status='offered' WHERE id=?", l.id); say(e, u, 'offered the place', 1); } },
     retract: { role: 'landlord', at: ['offered'], run(e, u, f, l) { go(e, 'viewing', { slot: e.slot }); reopen(l); say(e, u, 'took the offer back', 1); } },
-    join: { role: 'renter', at: ['offered'], run(e, u, f, l) {
-      const o = JSON.parse(e.offer), home = core.createHome(l.user_id, 'landlord', { ...o, label: l.title, address: l.address, rent: o.rent_cents / 100 });
-      core.acceptInvite(core.inviteFor(home).token, u);
-      go(e, 'joined', { offer: e.offer, home_id: home }); say(e, u, 'accepted. You now share a home', 1);
+    agree: { role: 'renter', at: ['offered'], run(e, u) {
+      if (isSigning(e)) fail('You have already accepted this offer.');
+      go(e, 'offered', { slot: e.slot, offer: JSON.stringify({ ...offerOf(e), agreed: 1 }), days: SIGNING }); say(e, u, 'accepted the offer', 1); } },
+    // Either person can go first. The sequence number stays put, so both can confirm at the same moment.
+    confirm: { at: ['offered'], run(e, u, f, l, role) {
+      const o = offerOf(e);
+      if (!o.agreed) fail('The renter needs to accept the offer first.');
+      if (o[role]) fail('You have already confirmed. We are waiting for the other person.');
+      o[role] = 1; e.offer = JSON.stringify(o); db.run('UPDATE enquiries SET offer=? WHERE id=?', e.offer, e.id); say(e, u, "confirmed it's rented", 1);
+      if (turnsOf(e).length) return;
+      const home = core.createHome(l.user_id, 'landlord', { ...o, label: l.title, address: l.address, rent: o.rent_cents / 100 });
+      core.acceptInvite(core.inviteFor(home).token, e.renter_id);
+      go(e, 'joined', { offer: e.offer, home_id: home });
       db.run("UPDATE listings SET status='rented' WHERE id=?", l.id); endOthers(l, 'rented the place to someone else', e.id); } },
   };
   const act = (id, userId, step, f = {}) => db.tx(() => {
     const { e, l, role } = load(id, userId) ?? fail('That conversation is not available.');
     const s = Object.hasOwn(STEPS, step) ? STEPS[step] : fail('That step is not available.');
-    if (s.role !== role) fail(`Only the ${s.role} can do that.`);
+    if (e.stage === 'joined' && step === 'confirm') return enquiry(id, userId, false); // the other person got there first
+    if (s.role && s.role !== role) fail(`Only the ${s.role} can do that.`);
     if (Number(f.seq) !== e.seq || !s.at.includes(e.stage)) fail('This was updated since you opened it. Take a look at the latest version.');
     const note = text(f.note, 1500, 'your message', 0); if (note) say(e, userId, note);
     if (role === 'landlord') answer(e.id);
-    s.run(e, userId, f, l);
+    s.run(e, userId, f, l, role);
     return enquiry(id, userId, false);
   });
   const message = (id, userId, body) => db.tx(() => {
@@ -145,10 +159,11 @@ export function createListings(core) {
     if (role === 'renter' && !['viewing', 'offered', 'joined'].includes(e.stage)) delete l.address;
     const other = role === 'renter' ? { id: l.user_id, name: l.owner } : { id: e.renter_id, name: e.renter };
     return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages,
-      myTurn: turnOf(e) === role, overdue: !!e.due && e.due < today(), record: role === 'landlord' && e.share_record && isActive(e) ? recordOf(e.renter_id, 'renter') : null };
+      signing: isSigning(e), myTurn: turnsOf(e).includes(role), fresh: messages.at(-1)?.id > e[`${role}_read`], overdue: !!e.due && e.due < today(), record: role === 'landlord' && e.share_record && isActive(e) ? recordOf(e.renter_id, 'renter') : null };
   }
 
-  const WAITS = `(CASE WHEN l.user_id=? THEN e.stage='reply' ELSE e.stage IN ('choose','offered') END
+  const WAITS = `(CASE WHEN l.user_id=? THEN e.stage='reply' OR (e.stage='offered' AND json_extract(e.offer,'$.agreed')=1 AND json_extract(e.offer,'$.landlord') IS NULL)
+      ELSE e.stage='choose' OR (e.stage='offered' AND json_extract(e.offer,'$.renter') IS NULL) END
     OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END))`;
   const waiting = (u) => db.get(`SELECT count(*) n FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE (l.user_id=? OR e.renter_id=?) AND ${WAITS}`, u, u, u, u, u).n;
   /** Everything this person has listed or asked about. */

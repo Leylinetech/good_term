@@ -173,11 +173,12 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     limit(`report:${me(c)}`, 10, 864e5); const id = num(c, 'id'), added = listings.report(id, me(c), await form(c));
     if (added && moderator) void mailer.send(moderator, 'A listing was reported', `Please take a look:\n\n${appUrl}/reports\n`); return back(c, `/listings/${id}`, 'Thank you. We\'ll take a look.');
   });
+  const WELCOME = 'You both confirmed. Welcome to your shared home.';
   /** Tells the other person in an enquiry. */
   function nudge(c, id, subject, line) { const e = listings.enquiry(id, me(c), false), to = db.get('SELECT name, email FROM users WHERE id=?', e.other.id); void mailer.send(to.email, `${subject}: ${e.listing.title}`, `Hi ${to.name},\n\n${views.first(c.get('user').name)} ${line}\n\n${appUrl}/enquiries/${id}\n`); }
   app.post('/listings/:id/ask', async (c) => { limit(`ask:${me(c)}`, 20, 864e5); const f = await form(c), id = listings.ask(num(c, 'id'), me(c), { ...f, slots: slots(f) }); nudge(c, id, 'Someone would like to see your place', 'asked about it and suggested times. Please answer within 3 days.'); return back(c, `/enquiries/${id}`, 'Sent.'); });
   app.get('/enquiries/:id/version', (c) => { const e = listings.enquiry(num(c, 'id'), me(c), false); return e ? c.json({ rev: e.rev }) : missing(c); });
-  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); return e ? show(c, e.listing.title, pages.enquiry(e, core.today()), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
+  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); if (e?.stage === 'joined' && e.fresh) return back(c, `/h/${e.home_id}`, WELCOME); return e ? show(c, e.listing.title, pages.enquiry(e, core.today()), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
   app.post('/enquiries/:id/messages', async (c) => {
     limit(`msg:${me(c)}`, 60, 6e5); const id = num(c, 'id'); listings.message(id, me(c), (await form(c)).body);
     if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `emsg:${id}:${me(c)}:${Math.floor(now() / 36e5)}`, now()).changes) nudge(c, id, 'New message', 'sent you a message.');
@@ -185,8 +186,10 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.post('/enquiries/:id/:step', async (c) => {
     const f = await form(c), id = num(c, 'id'), e = listings.act(id, me(c), c.req.param('step'), { ...f, slots: slots(f) });
-    nudge(c, id, e.stage === 'offered' ? "You've been offered a place" : e.stage === 'joined' ? 'Your offer was accepted' : 'Update', 'replied. Open Good Terms to see what\'s next.');
-    return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, 'Welcome home. Everything here is shared between the two of you.') : back(c, `/enquiries/${id}`, 'Updated.');
+    const step = c.req.param('step'), [subject, line] = e.stage === 'joined' ? ['Your shared home is ready', "confirmed too, so it's rented. Open your shared home."] : step === 'confirm' ? ["Confirm it's rented", "confirmed it's rented. Confirm too, and your shared home opens for you both."]
+      : step === 'agree' ? ['Your offer was accepted', 'accepted your offer. Sign the lease together, then both confirm it here.'] : step === 'rent' ? ["You've been offered a place", 'offered you this place. Take a look at the terms.'] : ['Update', "replied. Open Good Terms to see what's next."];
+    nudge(c, id, subject, line);
+    return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, WELCOME) : back(c, `/enquiries/${id}`, 'Updated.');
   });
   app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount())) : missing(c)));
   app.post('/samples/:what{add|remove}', async (c) => {

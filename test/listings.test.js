@@ -29,7 +29,7 @@ test('from listing to a shared home', async () => {
   assert.ok(!(await eve.get(s.place)).text.includes('Hidden Lane'), 'only for the person with the viewing');
   await s.step(s.dan, at, 'rent', { rent: '2250', rent_day: '1', lease_end: '2028-01-31', note: 'Glad you liked it' }); assert.ok(!(await s.dan.get('/listings')).text.includes('Sunny'));
   page = (await s.may.get(at)).text; assert.match(page, /\$2,250/); assert.match(page, /Glad you liked it/);
-  const home = (await s.step(s.may, at, 'join')).to; assert.match(home, /^\/h\/\d+$/);
+  await s.step(s.may, at, 'agree'); await s.step(s.dan, at, 'confirm'); const home = (await s.step(s.may, at, 'confirm')).to; assert.match(home, /^\/h\/\d+$/);
   assert.match((await s.may.get(home)).text, /renting from Dan/); assert.match((await s.dan.get(`${home}/lease`)).text, /\$2,250[^]*January 31, 2028/);
   assert.match((await eve.get(other)).text, /no longer available/); assert.ok(s.sent.some((x) => x.to === 'may@example.test' && /offered a place/.test(x.subject)));
   assert.equal((await s.step(s.dan, at, 'rent', { rent: '1', rent_day: '1' })).status, 400);
@@ -39,7 +39,7 @@ test('suggesting other times goes back and forth, and an offer can be taken back
   await s.step(s.dan, at, 'offer', s.times(4)); await s.step(s.may, at, 'others', s.times(5)); await s.step(s.dan, at, 'offer', s.times(6)); await s.step(s.may, at, 'pick', { slot: 0 });
   await s.step(s.dan, two, 'accept', { slot: 0 }); await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' });
   assert.match((await s.step(s.dan, two, 'rent', { rent: '2300', rent_day: '1' })).text, /already offered/);
-  await s.step(s.dan, at, 'retract'); assert.equal((await s.step(s.may, at, 'join')).status, 400); assert.match((await s.may.get('/listings')).text, /Sunny/);
+  await s.step(s.dan, at, 'retract'); assert.equal((await s.step(s.may, at, 'agree')).status, 400); assert.match((await s.may.get('/listings')).text, /Sunny/);
   await s.step(s.dan, two, 'rent', { rent: '2300', rent_day: '1' }); await s.step(eve, two, 'withdraw'); assert.match((await s.may.get('/listings')).text, /Sunny/);
   assert.equal((await s.dan.post(`${at}/decline`, { seq: 1 })).status, 400, 'an old page changes nothing');
   await s.step(s.dan, at, 'decline', { note: 'Good luck' }); assert.match((await s.may.get(at)).text, /Good luck/); assert.equal((await s.may.post(`${at}/messages`, { body: 'hi' })).status, 400);
@@ -101,4 +101,26 @@ test('sample listings are marked, work like real ones, and can all be removed', 
   const page = (await s.may.get('/listings?area=Scarborough')).text; assert.match(page, /Sample, not a real place/); const at = page.match(/\/listings\/\d+/)[0]; assert.match((await s.may.get(at)).text, /made-up sample/);
   assert.match((await s.may.get(page.match(/\/listings\/photos\/\d+/)[0])).to, /^\/assets\/samples\/living\d\.jpg/); assert.equal((await s.may.post(`${at}/ask`, { message: 'Hello', ...s.times(2) })).status, 303);
   await s.dan.post('/samples/remove'); assert.equal((await s.may.get(at)).status, 404); assert.match((await s.may.get('/listings')).text, /Sunny/); assert.equal(s.db.get('SELECT count(*) n FROM enquiries').n, 0); assert.equal(s.db.get('SELECT count(*) n FROM listings').n, 2);
+});
+test('the shared home opens for both once each has confirmed', async () => {
+  const s = await market(), eve = await s.join('Eve'), at = await s.ask(s.may), other = await s.ask(eve), homes = () => s.db.get('SELECT count(*) n FROM homes').n, seq = () => s.db.get('SELECT seq FROM enquiries WHERE id=1').seq;
+  await s.step(s.dan, at, 'accept', { slot: 0 }); await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' });
+  for (const p of [s.may, s.dan]) assert.equal((await s.step(p, at, 'confirm')).status, 400, 'not before the offer is accepted');
+  assert.equal((await s.step(s.dan, at, 'agree')).status, 400, 'only the renter accepts'); await s.step(s.may, at, 'agree'); assert.equal((await s.step(s.may, at, 'agree')).status, 400);
+  for (const p of [s.may, s.dan]) { const x = (await p.get(at)).text; assert.match(x, /Your turn/); assert.match(x, /it&#39;s rented|it's rented/); assert.match((await p.get('/homes')).text, /Listings \(\d\)/); }
+  const old = seq(); await s.step(s.may, at, 'confirm'); assert.equal(homes(), 0); assert.equal((await s.step(s.may, at, 'confirm')).status, 400, 'one person counts once'); assert.equal(homes(), 0);
+  assert.ok(!/Your turn/.test((await s.may.get(at)).text)); assert.match((await s.dan.get(at)).text, /May confirmed/); assert.equal((await eve.post(`${at}/confirm`, { seq: old })).status, 400); assert.ok(!/no longer available/.test((await eve.get(other)).text));
+  const home = (await s.dan.post(`${at}/confirm`, { seq: old })).to; assert.match(home, /^\/h\/\d+$/); assert.equal(homes(), 1);
+  assert.equal((await s.may.get(at)).to, home, 'the one who was waiting is taken there too'); assert.equal((await s.may.get(at)).status, 200, 'the conversation stays readable afterwards');
+  for (const p of [s.may, s.dan]) assert.match((await p.get(home)).text, /share this home/); assert.equal((await s.may.post(`${at}/confirm`, { seq: old })).to, home); assert.equal(homes(), 1); assert.match((await eve.get(other)).text, /no longer available/);
+});
+test('either person can step back before both have confirmed, and both are reminded', async () => {
+  const s = await market(), at = await s.ask(s.may), offer = async () => { await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' }); await s.step(s.may, at, 'agree'); }, run = () => runJobs({ core: s.core, mailer: s.mailer, appUrl: URL_ });
+  await s.step(s.dan, at, 'accept', { slot: 0 }); await offer(); await s.step(s.may, at, 'confirm'); await s.step(s.dan, at, 'retract'); await offer(); assert.match((await s.dan.get(at)).text, /Not yet[^]*Not yet/, 'a new offer starts over');
+  s.sent.length = 0; s.days(7); await run(); await run(); assert.deepEqual(s.sent.map((x) => x.to).sort(), ['dan@example.test', 'may@example.test']);
+  await s.step(s.dan, at, 'confirm'); await s.step(s.may, at, 'withdraw'); assert.equal((await s.step(s.may, at, 'confirm')).status, 400); assert.equal(s.db.get('SELECT count(*) n FROM homes').n, 0); assert.match((await s.may.get('/listings')).text, /Sunny/);
+});
+test('a landlord can end things after making an offer', async () => {
+  const s = await market(), at = await s.ask(s.may); await s.step(s.dan, at, 'accept', { slot: 0 }); await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' }); await s.step(s.may, at, 'agree');
+  assert.equal((await s.step(s.dan, at, 'decline')).status, 303); assert.match((await s.may.get(at)).text, /won&#39;t work out|won't work out/); assert.equal((await s.step(s.may, at, 'confirm')).status, 400); assert.match((await s.may.get('/listings')).text, /Sunny/);
 });

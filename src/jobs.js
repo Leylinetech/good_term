@@ -1,6 +1,6 @@
 import { isOpen, turnRole } from './core.js';
 import { fmtDay, localStamp } from './dates.js';
-import { createListings, turnOf } from './listings.js';
+import { createListings, isSigning, turnsOf } from './listings.js';
 
 /** Runs hourly. Records missed deadlines and sends each reminder once, not overnight. */
 export async function runJobs({ core, mailer, appUrl }) {
@@ -20,8 +20,10 @@ export async function runJobs({ core, mailer, appUrl }) {
   }
   if (hour < 8 || hour >= 21) return;
   for (const e of createListings(core).dueNow()) {
-    const late = e.due < core.today(), to = db.get('SELECT name, email FROM users WHERE id=?', turnOf(e) === 'landlord' ? e.owner_id : e.renter_id);
-    if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `ask${late ? 'late' : 'due'}:${e.id}:${e.seq}`, core.now()).changes)
-      await mailer.send(to.email, `${late ? 'Still waiting for you' : 'Answer due today'}: ${e.title}`, `Hi ${to.name},\n\nSomeone is waiting to hear from you about "${e.title}".\n\n${appUrl}/enquiries/${e.id}\n`);
+    for (const role of turnsOf(e)) {
+      const late = e.due < core.today(), to = db.get('SELECT name, email FROM users WHERE id=?', role === 'landlord' ? e.owner_id : e.renter_id);
+      if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `ask${late ? 'late' : 'due'}:${e.id}:${e.seq}${isSigning(e) ? `:${role}` : ''}`, core.now()).changes)
+        await mailer.send(to.email, `${late ? 'Still waiting for you' : 'Answer due today'}: ${e.title}`, `Hi ${to.name},\n\nSomeone is waiting to hear from you about "${e.title}".\n\n${appUrl}/enquiries/${e.id}\n`);
+    }
   }
 }

@@ -7,7 +7,7 @@
 ## How it works
 - A landlord lists a place. Its street address stays hidden until a viewing is booked.
 - A renter asks with a short message and up to three viewing times. The landlord has 3 days to answer. Each side always sees whose turn it is.
-- After a viewing is booked, the landlord can offer the place with the rent and dates. When the renter accepts, the shared home is created, the listing closes, and everyone else is told.
+- After a viewing is booked, the landlord can offer the place with the rent and dates. The renter accepts the terms, and the two sign a lease outside the app. Then each confirms the place is rented, in either order. Once both have, the shared home is created and opens for both, the listing closes, and everyone else is told. Until then either person can step back.
 - Landlords choose whether a listing shows their track record, including how many enquiries they answered on time. Renters choose whether to include theirs. It is all or nothing, and the other side is not warned when it's missing.
 - Listings show places, never renters. Nobody can search for a person.
 

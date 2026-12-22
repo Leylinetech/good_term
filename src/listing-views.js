@@ -1,5 +1,5 @@
 import { addDays, fmtDay, fmtLong, fmtSlot, fmtWhen } from './dates.js';
-import { AREAS, INCLUDED, KINDS, MAX_PHOTOS, REASONS, isActive, turnOf } from './listings.js';
+import { AREAS, INCLUDED, KINDS, MAX_PHOTOS, REASONS, isActive, isSigning } from './listings.js';
 import { area, button, field, first, html, money, noteField, ordinal, plural, post, praiseChips, slotRows } from './views.js';
 
 const beds = (n) => (n ? plural(n, 'bedroom') : 'Studio');
@@ -56,12 +56,14 @@ ${moderator && !l.mine ? html`<p><a href="/reports">Back to reports</a></p>` : '
 }
 
 const STAGE = { reply: 'Waiting for an answer', choose: 'Picking a time', viewing: 'Viewing booked', offered: 'Offered', joined: 'Rented', declined: 'Not this time', withdrawn: 'No longer looking', gone: 'No longer available' };
-const row = (e, title, who) => html`<li><a href="/enquiries/${e.id}"><b>${title}</b><span class="small">${who}. ${STAGE[e.stage]}${e.stage === 'viewing' ? ` for ${fmtSlot(JSON.parse(e.slot))}` : ''}</span></a>${e.waits ? html`<span class="badge">For you</span>` : ''}</li>`;
+const stageName = (e) => (isSigning(e) ? 'Signing the lease' : STAGE[e.stage]);
+const row = (e, title, who) => html`<li><a href="/enquiries/${e.id}"><b>${title}</b><span class="small">${who}. ${stageName(e)}${e.stage === 'viewing' ? ` for ${fmtSlot(JSON.parse(e.slot))}` : ''}</span></a>${e.waits ? html`<span class="badge">For you</span>` : ''}</li>`;
 export const yours = ({ asked, listed }, today, waiting) => html`<section class="panel"><h1>Your listings and enquiries</h1>${tabs('/listings/yours', waiting)}
 <h2>Places you asked about</h2>${asked.length ? html`<ul class="list">${asked.map((e) => row(e, e.title, first(e.owner)))}</ul>` : html`<p>Nothing yet. <a href="/listings">Browse places</a></p>`}
 <h2>Places you listed</h2>${listed.length ? listed.map((l) => html`<div class="item"><div class="head"><h3><a href="/listings/${l.id}">${l.title}</a></h3><span class="small">${state(l, today)}</span></div>${l.enquiries.length ? html`<ul class="list">${l.enquiries.map((e) => row(e, first(e.renter), 'Renter'))}</ul>` : html`<p class="small">Nobody has asked yet.</p>`}</div>`) : html`<p>Nothing yet. <a href="/listings/new">List a place</a></p>`}</section>`;
 
 const terms = (o) => html`<dl><dt>Rent</dt><dd>${money(o.rent_cents)}, due on the ${ordinal(o.rent_day)}</dd><dt>Lease ends</dt><dd>${o.lease_end ? fmtLong(o.lease_end) : 'Month to month'}</dd></dl>`;
+const promise = (landlord, who) => html`<h3>What you're both agreeing to here</h3><p>${landlord ? 'You reply' : `${who} replies`} to repairs within 3 days, or 1 day if urgent. Visits happen at times ${landlord ? `${who} picks` : 'you pick'}. Kept and missed dates go on each person's own record.</p>`;
 export function enquiry(e, today) {
   const l = e.listing, who = first(e.other.name), at = (a) => `/enquiries/${e.id}/${a}`, seq = { seq: e.seq }, hid = html`<input type="hidden" name="seq" value="${e.seq}">`, landlord = e.role === 'landlord', by = e.due && fmtDay(e.due), active = isActive(e);
   const slots = (step) => html`<div class="choices">${e.slots.map((s, n) => button(at(step), fmtSlot(s), '', { ...seq, slot: n }))}</div>`;
@@ -73,12 +75,16 @@ export function enquiry(e, today) {
   else if (e.stage === 'choose') { msg = landlord ? `${who} is picking a time, by ${by}.` : `${who} suggested other times. Pick one by ${by}.`; if (!landlord) acts = html`${slots('pick')}${other('others', 'None of these work')}`; }
   else if (e.stage === 'viewing') {
     msg = html`Viewing booked for <b>${fmtSlot(e.slot)}</b>${l.address ? html` at ${l.address}` : ''}.`;
-    acts = landlord ? html`<details><summary>Rent to ${who}</summary>${post(at('rent'), html`${hid}<p>${who} gets these terms to look over. If they accept, your shared home is created and the listing closes.</p><div class="two">${field('Monthly rent', html`<input name="rent" inputmode="decimal" required value="${l.rent_cents / 100}">`)}${field('Due day of the month', html`<input name="rent_day" type="number" min="1" max="31" required value="1">`)}</div>${field('Lease end date', html`<input name="lease_end" type="date" min="${today}" value="${addDays(l.available > today ? l.available : today, 364)}">`, 'Leave empty if it is month to month')}${noteField()}<button class="go">Offer the place to ${who}</button>`)}</details>${other('offer', 'Suggest new times')}` : other('others', 'Suggest new times');
+    acts = landlord ? html`<details><summary>Rent to ${who}</summary>${post(at('rent'), html`${hid}<p>${who} gets these terms to look over. If they accept, you sign the lease together. Once you've both confirmed it's rented, your shared home opens and the listing closes.</p><div class="two">${field('Monthly rent', html`<input name="rent" inputmode="decimal" required value="${l.rent_cents / 100}">`)}${field('Due day of the month', html`<input name="rent_day" type="number" min="1" max="31" required value="1">`)}</div>${field('Lease end date', html`<input name="lease_end" type="date" min="${today}" value="${addDays(l.available > today ? l.available : today, 364)}">`, 'Leave empty if it is month to month')}${noteField()}<button class="go">Offer the place to ${who}</button>`)}</details>${other('offer', 'Suggest new times')}` : other('others', 'Suggest new times');
+  } else if (e.signing) {
+    const mineDone = Boolean(e.offer[e.role]), theirsDone = Boolean(e.offer[landlord ? 'renter' : 'landlord']), done = (x) => (x ? 'Confirmed' : 'Not yet');
+    msg = mineDone ? `You've confirmed. Once ${who} does too, you'll both be taken to your shared home.` : theirsDone ? `${who} confirmed it's rented. Confirm too, and you'll both be taken to your shared home.` : "You've agreed on the terms. Sign Ontario's standard lease together, then each confirm here. Your shared home opens for you both.";
+    acts = html`${terms(e.offer)}<dl><dt>You</dt><dd>${done(mineDone)}</dd><dt>${who}</dt><dd>${done(theirsDone)}</dd></dl>${mineDone ? '' : html`${promise(landlord, who)}${button(at('confirm'), "Yes, it's rented", 'go', seq)}<p class="small">Only confirm once the lease is signed. Good Terms doesn't check the lease or replace it.</p>`}${landlord ? button(at('retract'), 'Take the offer back', '', seq, `Take the offer back? ${who} will be told.`) : ''}`;
   } else { msg = landlord ? `You offered the place to ${who}. They can answer until ${by}, or later if you leave it open.` : `${who} offered you this place. Please answer by ${by}.`;
-    acts = html`${terms(e.offer)}${landlord ? button(at('retract'), 'Take the offer back', '', seq) : html`<h3>What you'd both be agreeing to here</h3><p>${who} replies to repairs within 3 days, or 1 day if urgent. Visits happen at times you pick. Kept and missed dates go on each person's own record.</p>${button(at('join'), 'Accept and share a home', 'go', seq)}<p class="small">This sets up your shared home in Good Terms. It isn't a lease, so sign Ontario's standard lease separately.</p>`}`; }
+    acts = html`${terms(e.offer)}${landlord ? button(at('retract'), 'Take the offer back', '', seq) : html`${button(at('agree'), 'Accept the offer', 'go', seq)}<p class="small">Next, you sign the lease together and both confirm it's rented. Accepting here isn't a lease.</p>`}`; }
   if (active && e.overdue && e.stage !== 'offered') msg = e.myTurn ? `This was due ${by}. It's not too late to answer.` : `${who} was due to answer by ${by}. They still can.`;
-  const mine = turnOf(e) === e.role;
-  return html`<section class="panel app"><div class="top"><div><h1>${l.title}</h1><p>${landlord ? `${who} asked about this place` : `Listed by ${who}`}</p></div><span class="badge">${mine ? 'Your turn' : STAGE[e.stage]}</span></div><div class="body">
+  const mine = e.myTurn;
+  return html`<section class="panel app"><div class="top"><div><h1>${l.title}</h1><p>${landlord ? `${who} asked about this place` : `Listed by ${who}`}</p></div><span class="badge">${mine ? 'Your turn' : stageName(e)}</span></div><div class="body">
 <div class="item${mine ? ' turn' : ''}"><p>${msg}</p>${acts}</div>
 ${!landlord && active ? html`<p class="note"><b>Stay safe:</b> never send money or ID before you've seen the place and signed a lease.</p>` : ''}
 ${e.record ? html`<details><summary>${who} included a track record</summary>${recordBlock(e.record, who, 'renter')}</details>` : ''}
