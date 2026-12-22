@@ -64,4 +64,11 @@ CREATE TABLE IF NOT EXISTS enquiry_messages(
   id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL REFERENCES enquiries(id), user_id INTEGER NOT NULL REFERENCES users(id), step INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS enquiry_messages_enquiry ON enquiry_messages(enquiry_id, id);
 CREATE TABLE IF NOT EXISTS listing_samples(listing_id INTEGER PRIMARY KEY REFERENCES listings(id));
+CREATE TABLE IF NOT EXISTS profiles(user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('renter','landlord')), shown TEXT NOT NULL, hidden TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(user_id, role));
+CREATE TABLE IF NOT EXISTS home_promises(home_id INTEGER NOT NULL REFERENCES homes(id), user_id INTEGER NOT NULL REFERENCES users(id), list TEXT NOT NULL, PRIMARY KEY(home_id, user_id));
+CREATE TABLE IF NOT EXISTS profile_references(user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL, token TEXT UNIQUE, expires INTEGER NOT NULL, answers TEXT, shown INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, role));
+CREATE TABLE IF NOT EXISTS enquiry_marks(
+  id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL REFERENCES enquiries(id), user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK(kind IN ('answer','viewing')), ref TEXT NOT NULL,
+  kept INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'counted' CHECK(status IN ('counted','claimed','disputed')), day TEXT NOT NULL, UNIQUE(enquiry_id, user_id, kind, ref));
+CREATE INDEX IF NOT EXISTS enquiry_marks_user ON enquiry_marks(user_id);
 `;

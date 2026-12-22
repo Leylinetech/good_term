@@ -8,7 +8,7 @@ export const AREAS = ['Downtown', 'Midtown', 'East End', 'West End', 'East York'
 export const KINDS = ['Apartment', 'Condo', 'House', 'Part of a house', 'Basement apartment', 'Townhouse'];
 export const INCLUDED = ['Heat', 'Water', 'Electricity', 'Internet', 'Air conditioning', 'Laundry in the home', 'Laundry in the building', 'Parking', 'Dishwasher', 'Balcony or yard', 'Step-free entrance'];
 export const REASONS = ['It looks like a scam', "It isn't available or doesn't exist", 'It shuts out or insults a group of people', 'Something else'];
-export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3, SIGNING = 7;
+export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3, SIGNING = 7, CLAIM = 7;
 const MAX_OPEN = 5, SHOWN_DAYS = 45, HOLD_AT = 3;
 const TURN = { reply: 'landlord', choose: 'renter', offered: 'renter' };
 const offerOf = (e) => (typeof e.offer === 'string' ? JSON.parse(e.offer) : e.offer) ?? {};
@@ -58,6 +58,18 @@ export function createListings(core) {
     const rows = db.all('SELECT e.first_due, e.answered FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE l.user_id=? AND e.first_due IS NOT NULL AND (e.answered IS NOT NULL OR e.first_due<?)', userId, today());
     return { kept: rows.filter((r) => r.answered && r.answered <= r.first_due).length, total: rows.length };
   }
+  const mark = (e, userId, kind, ref, kept, status = 'counted') => db.run('INSERT OR IGNORE INTO enquiry_marks(enquiry_id,user_id,kind,ref,kept,status,day) VALUES(?,?,?,?,?,?,?)', e.id, userId, kind, ref, kept ? 1 : 0, status, today());
+  const awaitsRenter = (e) => turnsOf(e).includes('renter') && !isSigning(e);
+  /** Notes whether the renter answered by the date. The landlord moving first, in time, says nothing about the renter. */
+  const noteAnswer = (e, byRenter) => { if (!awaitsRenter(e)) return; const late = today() > e.due; if (byRenter || late) mark(e, e.renter_id, 'answer', String(e.seq), !late); };
+  /** How someone has done while finding a place. An unanswered report of a missed viewing counts after a week. */
+  function soFar(userId, role) {
+    const mine = role === 'renter' ? 'e.renter_id' : 'l.user_id', rows = db.all(`SELECT k.* FROM enquiry_marks k JOIN enquiries e ON e.id=k.enquiry_id JOIN listings l ON l.id=e.listing_id WHERE k.user_id=? AND ${mine}=k.user_id`, userId);
+    const counts = (kind) => { const r = rows.filter((k) => k.kind === kind && (k.status === 'counted' || (k.status === 'claimed' && k.day < addDays(today(), -CLAIM)))); return { kept: r.filter((k) => k.kept).length, total: r.length }; };
+    const a = role === 'renter' ? counts('answer') : answers(userId);
+    if (role === 'renter') a.total += db.all("SELECT * FROM enquiries WHERE renter_id=? AND stage IN ('choose','offered') AND due<?", userId, today()).filter(awaitsRenter).length;
+    return { answers: a, viewings: counts('viewing') };
+  }
   function recordOf(userId, role) { for (const h of core.homesOf(userId)) core.sweep(h.id); return core.record(userId, role); }
 
   /** One listing as this person may see it, or null. The address is only there once a viewing is booked. */
@@ -79,13 +91,14 @@ export function createListings(core) {
 
   // ---- Enquiries ----
   const say = (e, userId, body, step = 0) => { db.run('INSERT INTO enquiry_messages(enquiry_id,user_id,step,body,at) VALUES(?,?,?,?,?)', e.id, userId, step, body, now()); db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', e.id); };
+  const began = (e) => { const s = e.slot && JSON.parse(e.slot); return Boolean(s) && `${s.date}T${s.start}` <= localStamp(now()); };
   const go = (e, stage, more = {}) => {
-    const due = stage in TURN ? addDays(today(), more.days ?? (stage === 'choose' ? 2 : REPLY)) : null, n = { slots: e.slots, slot: null, offer: null, home_id: e.home_id, ...more };
+    const due = stage in TURN ? addDays(today(), more.days ?? (stage === 'choose' ? 2 : REPLY)) : null, n = { slots: e.slots, slot: isActive({ stage }) || !began(e) ? null : e.slot, offer: null, home_id: e.home_id, ...more };
     db.run('UPDATE enquiries SET stage=?, due=?, seq=seq+1, slots=?, slot=?, offer=?, home_id=? WHERE id=?', stage, due, n.slots, n.slot, n.offer, n.home_id, e.id);
   };
   const answer = (id) => db.run('UPDATE enquiries SET answered=? WHERE id=? AND answered IS NULL', today(), id);
   /** Tells everyone still waiting that the place is gone. */
-  const endOthers = (l, body, except = 0) => { for (const e of db.all(`SELECT * FROM enquiries WHERE listing_id=? AND id<>? AND stage IN ${ACTIVE}`, l.id, except)) { answer(e.id); go(e, 'gone'); say(e, l.user_id, body, 1); } };
+  const endOthers = (l, body, except = 0) => { for (const e of db.all(`SELECT * FROM enquiries WHERE listing_id=? AND id<>? AND stage IN ${ACTIVE}`, l.id, except)) { answer(e.id); noteAnswer(e, false); go(e, 'gone'); say(e, l.user_id, body, 1); } };
 
   const ask = (id, userId, f) => db.tx(() => {
     const l = get(id); if (!l || !visible(l)) fail('This listing has ended.');
@@ -143,8 +156,23 @@ export function createListings(core) {
     if (Number(f.seq) !== e.seq || !s.at.includes(e.stage)) fail('This was updated since you opened it. Take a look at the latest version.');
     const note = text(f.note, 1500, 'your message', 0); if (note) say(e, userId, note);
     if (role === 'landlord') answer(e.id);
+    noteAnswer(e, role === 'renter');
     s.run(e, userId, f, l, role);
     return enquiry(id, userId, false);
+  });
+  // ---- Did the viewing happen? Each person can say whether the other came. ----
+  const slotRef = (s) => `${s.date}T${s.start}`;
+  function viewingOf(e, me, them) {
+    const s = e.slot && JSON.parse(e.slot); if (!s || `${s.date}T${s.end}` > localStamp(now())) return null;
+    const of = (u) => db.get("SELECT * FROM enquiry_marks WHERE enquiry_id=? AND user_id=? AND kind='viewing' AND ref=?", e.id, u, slotRef(s)) ?? null, my = of(me);
+    return { slot: s, ask: !of(them) && s.date >= addDays(today(), -14), theirs: of(them), claim: my?.status === 'claimed' && my.day >= addDays(today(), -CLAIM) ? { ...my, until: addDays(my.day, CLAIM) } : null };
+  }
+  const answerViewing = (id, userId, answer) => db.tx(() => {
+    const { e, l } = load(id, userId) ?? fail('That conversation is not available.'), them = userId === l.user_id ? e.renter_id : l.user_id, v = viewingOf(e, userId, them);
+    if (['came', 'missed'].includes(answer) && v?.ask) mark(e, them, 'viewing', slotRef(v.slot), answer === 'came', answer === 'came' ? 'counted' : 'claimed');
+    else if (['right', 'wrong'].includes(answer) && v?.claim) db.run('UPDATE enquiry_marks SET status=? WHERE id=?', answer === 'right' ? 'counted' : 'disputed', v.claim.id);
+    else fail('That was already answered.');
+    db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', id);
   });
   const message = (id, userId, body) => db.tx(() => {
     const { e, role } = load(id, userId) ?? fail('That conversation is not available.');
@@ -158,18 +186,19 @@ export function createListings(core) {
     if (read && messages.length) db.run(`UPDATE enquiries SET ${role}_read=? WHERE id=?`, messages.at(-1).id, id);
     if (role === 'renter' && !['viewing', 'offered', 'joined'].includes(e.stage)) delete l.address;
     const other = role === 'renter' ? { id: l.user_id, name: l.owner } : { id: e.renter_id, name: e.renter };
-    return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages,
+    return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages, viewing: viewingOf(e, userId, other.id),
       signing: isSigning(e), myTurn: turnsOf(e).includes(role), fresh: messages.at(-1)?.id > e[`${role}_read`], overdue: !!e.due && e.due < today(), record: role === 'landlord' && e.share_record && isActive(e) ? recordOf(e.renter_id, 'renter') : null };
   }
 
   const WAITS = `(CASE WHEN l.user_id=? THEN e.stage='reply' OR (e.stage='offered' AND json_extract(e.offer,'$.agreed')=1 AND json_extract(e.offer,'$.landlord') IS NULL)
       ELSE e.stage='choose' OR (e.stage='offered' AND json_extract(e.offer,'$.renter') IS NULL) END
-    OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END))`;
-  const waiting = (u) => db.get(`SELECT count(*) n FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE (l.user_id=? OR e.renter_id=?) AND ${WAITS}`, u, u, u, u, u).n;
+    OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END)
+    OR EXISTS(SELECT 1 FROM enquiry_marks k WHERE k.enquiry_id=e.id AND k.user_id=? AND k.status='claimed' AND k.day>=?))`, claimsFrom = () => addDays(today(), -CLAIM);
+  const waiting = (u) => db.get(`SELECT count(*) n FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE (l.user_id=? OR e.renter_id=?) AND ${WAITS}`, u, u, u, u, u, u, claimsFrom()).n;
   /** Everything this person has listed or asked about. */
   function yours(u) {
     const rows = db.all(`SELECT e.*, l.title, l.user_id AS owner_id, r.name AS renter, o.name AS owner, ${WAITS} AS waits FROM enquiries e JOIN listings l ON l.id=e.listing_id JOIN users r ON r.id=e.renter_id JOIN users o ON o.id=l.user_id
-      WHERE l.user_id=? OR e.renter_id=? ORDER BY waits DESC, e.id DESC`, u, u, u, u, u);
+      WHERE l.user_id=? OR e.renter_id=? ORDER BY waits DESC, e.id DESC`, u, u, u, u, claimsFrom(), u, u);
     return { asked: rows.filter((r) => r.renter_id === u), listed: db.all('SELECT id FROM listings WHERE user_id=? ORDER BY id DESC', u).map(({ id }) => { const l = parsed(get(id)); return { ...l, visible: visible(l), enquiries: rows.filter((r) => r.listing_id === id) }; }) };
   }
   const close = (id, userId) => db.tx(() => { const l = live(owned(id, userId)); db.run("UPDATE listings SET status='closed' WHERE id=?", id); endOthers(l, 'took the listing down'); });
@@ -189,7 +218,7 @@ export function createListings(core) {
     if (!keep) { db.run("UPDATE listings SET status='removed' WHERE id=?", id); endOthers(l, 'no longer has this listing. Good Terms removed it after a report, so please be careful'); }
   });
 
-  const wipe = (e) => { db.run('DELETE FROM enquiry_messages WHERE enquiry_id=?', e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
+  const wipe = (e) => { for (const t of ['enquiry_messages', 'enquiry_marks']) db.run(`DELETE FROM ${t} WHERE enquiry_id=?`, e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
   /** Deletes one listing and all that hangs on it. Returns its photo files. */
   function erase(id) {
     db.all('SELECT * FROM enquiries WHERE listing_id=?', id).forEach(wipe); const keys = db.all('SELECT key FROM listing_photos WHERE listing_id=?', id).map((p) => p.key);
@@ -219,5 +248,5 @@ export function createListings(core) {
   /** Enquiries whose date is today or has passed. */
   const dueNow = () => db.all(`SELECT e.*, l.title, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.due<=?`, today());
 
-  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, answers, dueNow };
+  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, soFar, answerViewing, dueNow };
 }

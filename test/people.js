@@ -1,6 +1,7 @@
 // A running app with people who can use it, for the tests.
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
+import { addDays } from '../src/dates.js';
 import { assets, openDb, openFiles } from './host.js';
 
 export const URL_ = 'https://goodterms.test';
@@ -26,4 +27,15 @@ export function setup(options) {
     assert.equal((await m.post(invite)).to, home); assert.ok(JSON.parse((await d.get(`${home}/version`)).text).rev > rev, 'the page that was waiting refreshes'); return { d, m, home };
   }
   return { app, core, db, sent, person, pair, files, mailer, days: (n) => { t += n * 864e5; } };
+}
+
+export const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
+/** Dan has listed a place, and May might want it. */
+export async function market(options) {
+  const s = setup(options), join = async (n) => { const p = s.person(); await p.post('/signup', { name: `${n} Smith`, email: `${n.toLowerCase()}@example.test`, password: 'long enough 1' }); return p; };
+  const day = (n) => addDays(s.core.today(), n), times = (...d) => Object.fromEntries(d.flatMap((n, i) => [[`date${i}`, day(n)], [`start${i}`, '09:00'], [`end${i}`, '10:00']]));
+  const [dan, may] = [await join('Dan'), await join('May')], place = (await dan.post('/listings/new', PLACE)).to;
+  const ask = async (p, more = {}) => (await p.post(`${place}/ask`, { message: 'Hello there', ...times(2, 3), ...more })).to;
+  const step = (p, at, name, more = {}) => p.post(`${at}/${name}`, { seq: s.db.get('SELECT seq FROM enquiries WHERE id=?', Number(at.split('/').pop())).seq, ...more });
+  return { ...s, join, dan, may, place, ask, step, times, day };
 }

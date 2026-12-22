@@ -44,6 +44,10 @@ Anyone with an account can list a place or browse. Addresses stay hidden until a
 
 Set `MODERATOR_EMAIL` to your own account's email to review reported listings at `/reports`. Create that account first, because email addresses aren't verified yet. The same page can add and remove 12 made-up sample listings for testing.
 
+## Profiles
+
+Each person can have a renter profile and a landlord profile at `/profile`. Who sees what, and when, is in `docs/profiles.md`.
+
 ## Settings
 
 | Setting | What it is |
@@ -54,6 +58,7 @@ Set `MODERATOR_EMAIL` to your own account's email to review reported listings at
 | `MAIL_API_KEY`, `MAIL_FROM` | A [Resend](https://resend.com) key and sender address. Without them, emails print to the log and password reset is off |
 | `SIGNUP_CODE` | If set, new people need this code or a working invitation |
 | `MODERATOR_EMAIL` | The account that reviews reported listings |
+| `REFERENCES` | `on` lets people ask one past landlord or renter for a reference. Off by default. Get legal advice first: passing on information about renters may count as consumer reporting in Ontario |
 | `CLIENT_IP_HEADER` | The header your host uses for the visitor's address, such as `fly-client-ip`. Set it only if your host always overwrites that header |
 
 Keep keys in your host's secret settings, not in these files.

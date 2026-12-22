@@ -1,22 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays } from '../src/dates.js';
 import { cleanJpeg } from '../src/jpeg.js';
 import { runJobs } from '../src/jobs.js';
-import { URL_, setup } from './people.js';
+import { PLACE, URL_, market } from './people.js';
 
 const seg = (m, body) => { const b = Buffer.from(body, 'latin1'), h = Buffer.from([0xff, m, 0, 0]); h.writeUInt16BE(b.length + 2, 2); return Buffer.concat([h, b]); };
 const END = Buffer.from([0xff, 0xd9]), JPEG = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, 'JFIF'), seg(0xe1, 'Exif GPS-SECRET'), seg(0xfe, 'NOTE-SECRET'), seg(0xdb, 'table'), seg(0xda, 'scan'), Buffer.from([1, 2, 0xff, 0, 3, 0xff, 0xd0, 4]), seg(0xda, 'scan2'), Buffer.from([5, 6]), END, Buffer.from('TRAILING-SECRET')]);
-const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
 
-async function market(options) {
-  const s = setup(options), join = async (n) => { const p = s.person(); await p.post('/signup', { name: `${n} Smith`, email: `${n.toLowerCase()}@example.test`, password: 'long enough 1' }); return p; };
-  const day = (n) => addDays(s.core.today(), n), times = (...d) => Object.fromEntries(d.flatMap((n, i) => [[`date${i}`, day(n)], [`start${i}`, '09:00'], [`end${i}`, '10:00']]));
-  const [dan, may] = [await join('Dan'), await join('May')], place = (await dan.post('/listings/new', PLACE)).to;
-  const ask = async (p, more = {}) => (await p.post(`${place}/ask`, { message: 'Hello there', ...times(2, 3), ...more })).to;
-  const step = (p, at, name, more = {}) => p.post(`${at}/${name}`, { seq: s.db.get('SELECT seq FROM enquiries WHERE id=?', Number(at.split('/').pop())).seq, ...more });
-  return { ...s, join, dan, may, place, ask, step, times, day };
-}
 
 test('from listing to a shared home', async () => {
   const s = await market(), eve = await s.join('Eve');
