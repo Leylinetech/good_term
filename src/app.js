@@ -1,0 +1,221 @@
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createAuth, createLimiter } from './auth.js';
+import { UserError, createCore, text, turnRole } from './core.js';
+import * as views from './views.js';
+
+const PUBLIC = new URL('../public/', import.meta.url).pathname;
+const TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', svg: 'image/svg+xml' };
+const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 300;
+
+function loadAssets() {
+  const map = new Map(), hash = createHash('sha256');
+  for (const f of readdirSync(PUBLIC, { recursive: true, withFileTypes: true }).filter((x) => x.isFile())) {
+    const path = join(f.parentPath, f.name), body = readFileSync(path); hash.update(body);
+    map.set(path.slice(PUBLIC.length), { body, type: TYPES[f.name.split('.').pop()] ?? 'application/octet-stream' });
+  }
+  return { map, version: hash.digest('hex').slice(0, 10) };
+}
+/** Trusts the file's own bytes, not its name or the type the browser claims. */
+function sniff(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  if (b.toString('latin1', 0, 5) === '%PDF-') return 'application/pdf';
+  return null;
+}
+const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
+
+export function createApp({ db, mailer, dataDir, appUrl, production = false, ipHeader = '', now = Date.now }) {
+  const core = createCore(db, now), auth = createAuth(db, now), limit = createLimiter(now), assets = loadAssets(), app = new Hono();
+  const fileDir = join(dataDir, 'files'); mkdirSync(fileDir, { recursive: true });
+  const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
+  const ip = (c) => (ipHeader && c.req.header(ipHeader)) || 'local';
+
+  app.use(async (c, next) => {
+    await next();
+    const h = c.res.headers;
+    h.set('content-security-policy', h.get('content-security-policy') ?? "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'same-origin'); h.set('x-frame-options', 'DENY');
+    if (production) h.set('strict-transport-security', 'max-age=31536000');
+    if (!h.has('cache-control')) h.set('cache-control', 'no-store');
+  });
+  app.get('/healthz', (c) => { db.get('SELECT 1'); return c.text('ok'); });
+  app.get('/robots.txt', (c) => c.text('User-agent: *\nAllow: /$\nDisallow: /\n'));
+  app.get('/assets/:path{.+}', (c) => {
+    const a = assets.map.get(c.req.param('path'));
+    return a ? c.body(a.body, 200, { 'content-type': a.type, 'cache-control': production ? 'public, max-age=31536000, immutable' : 'no-cache' }) : c.notFound();
+  });
+  // Forms may only be sent from this site's own pages.
+  app.use(async (c, next) => {
+    if (!['GET', 'HEAD'].includes(c.req.method)) {
+      let from = ''; try { from = new URL(c.req.header('origin') ?? '').host; } catch { /* missing or "null" */ }
+      if (from !== host) return c.html(render(c, 'Not sent', views.problem('That was not sent', 'Please open Good Terms directly and try again.')), 403);
+    }
+    c.set('user', auth.user(getCookie(c, COOKIE)));
+    await next();
+  });
+  app.use(bodyLimit({ maxSize: MAX_FILE + 1024 * 1024, onError: (c) => c.html(render(c, 'Too large', views.problem('That file is too large', 'Files can be up to 10 MB.')), 413) }));
+
+  function render(c, title, body, more = {}) {
+    const flash = getCookie(c, 'flash'); if (flash) deleteCookie(c, 'flash', { path: '/' });
+    return views.page({ title, body, user: c.get('user'), flash, version: assets.version, ...more });
+  }
+  const show = (c, title, body, more) => c.html(render(c, title, body, more));
+  const back = (c, path, flash) => { if (flash) setCookie(c, 'flash', flash, { ...cookie, maxAge: 30 }); return c.redirect(path, 303); };
+  const form = (c) => c.req.parseBody({ all: true });
+  const enter = (c, t, next) => { setCookie(c, COOKIE, t, { ...cookie, maxAge: auth.maxAge }); return c.redirect(localPath(next) || '/homes', 303); };
+  const slots = (f) => [0, 1, 2].map((n) => ({ date: f[`date${n}`], start: f[`start${n}`], end: f[`end${n}`] }));
+  /** Lets the other person know, without putting private details in the email. */
+  function tell(homeId, userId, subject, line, tab = '') {
+    const { other, me } = core.view(homeId, userId);
+    if (other) void mailer.send(other.email, subject, `Hi ${other.name},\n\n${me.name} ${line}\n\n${appUrl}/h/${homeId}${tab}\n`);
+  }
+
+  app.onError((e, c) => {
+    if (!(e instanceof UserError)) { console.error(e); return c.html(render(c, 'Something went wrong', views.problem('Something went wrong', 'Your last step may not have been saved. Please go back and check.')), 500); }
+    let ref = null; try { const u = new URL(c.req.header('referer') ?? ''); if (u.host === host) ref = u.pathname; } catch { /* none */ }
+    return c.html(render(c, 'Please check', views.problem('Please check that', e.message, ref)), 400);
+  });
+  const missing = (c) => c.html(render(c, 'Not found', views.problem('We can\'t find that page', 'It may have moved, expired, or belong to someone else.')), 404);
+  app.notFound(missing);
+
+  // ---- Accounts ----
+  app.get('/', (c) => (c.get('user') ? c.redirect('/homes') : show(c, 'A shared home record', views.landing(), { street: true })));
+  app.get('/signup', (c) => show(c, 'Create an account', views.signUp(localPath(c.req.query('next'))), { street: true }));
+  app.get('/login', (c) => show(c, 'Sign in', views.signIn(localPath(c.req.query('next'))), { street: true }));
+  app.post('/signup', async (c) => { limit(`up:${ip(c)}`, 20, 36e5); const f = await form(c); return enter(c, await auth.signUp(f), f.next); });
+  app.post('/login', async (c) => { const f = await form(c); limit(`in:${String(f.email).toLowerCase()}`, 10, 9e5); limit(`inip:${ip(c)}`, 60, 9e5); return enter(c, await auth.signIn(f), f.next); });
+  app.post('/logout', (c) => { auth.signOut(getCookie(c, COOKIE)); deleteCookie(c, COOKIE, cookie); return c.redirect('/', 303); });
+  app.get('/forgot', (c) => show(c, 'Reset your password', views.forgot(mailer.enabled), { street: true }));
+  app.post('/forgot', async (c) => {
+    const f = await form(c); limit(`forgot:${ip(c)}`, 10, 36e5); limit(`forgot:${String(f.email).toLowerCase()}`, 3, 36e5);
+    const r = auth.startReset(f.email);
+    if (r) void mailer.send(r.user.email, 'Reset your Good Terms password', `Hi ${r.user.name},\n\nUse this link within an hour to choose a new password:\n${appUrl}/reset/${r.token}\n\nIf you didn't ask for this, you can ignore it.\n`);
+    return back(c, '/login', 'If that email has an account, a link is on its way.');
+  });
+  app.get('/reset/:token', (c) => show(c, 'Choose a new password', views.reset(c.req.param('token'))));
+  app.post('/reset/:token', async (c) => { limit(`reset:${ip(c)}`, 20, 36e5); return enter(c, await auth.finishReset(c.req.param('token'), (await form(c)).password)); });
+
+  // ---- Links that work without an account ----
+  app.get('/invite/:token', (c) => { const i = core.invite(c.req.param('token')); return i ? show(c, 'Invitation', views.invitation(i, c.get('user'), c.req.param('token')), { street: true }) : missing(c); });
+  app.get('/s/:token', (c) => { const s = core.shared(c.req.param('token')); if (!s) return missing(c); c.header('x-robots-tag', 'noindex'); return show(c, 'Shared record', views.sharedRecord(s), { street: true, role: s.role }); });
+
+  // ---- Everything below needs an account ----
+  app.use(async (c, next) => { if (!c.get('user')) return c.redirect(c.req.method === 'GET' && localPath(c.req.path) ? `/login?next=${encodeURIComponent(c.req.path)}` : '/login', 303); await next(); });
+  app.post('/invite/:token', (c) => {
+    const id = core.acceptInvite(c.req.param('token'), c.get('user').id);
+    tell(id, c.get('user').id, 'You\'re both on Good Terms', 'joined your home.'); return back(c, `/h/${id}`, 'You\'ve joined. Everything here is shared between the two of you.');
+  });
+  app.get('/homes', (c) => { const u = c.get('user'); return show(c, 'Your homes', views.homes(core.homesOf(u.id).map((h) => { core.sweep(h.id); return { ...h, waiting: core.waiting(h.id, u.id) }; }))); });
+  app.get('/homes/new', (c) => show(c, 'Add a home', views.newHome()));
+  app.post('/homes/new', async (c) => { const f = await form(c); return c.redirect(`/h/${core.createHome(c.get('user').id, f.role, f)}`, 303); });
+
+  app.get('/account', (c) => show(c, 'Your account', views.account(c.get('user'))));
+  app.post('/account/name', async (c) => { db.run('UPDATE users SET name=? WHERE id=?', text((await form(c)).name, 60, 'your name'), c.get('user').id); return back(c, '/account', 'Saved.'); });
+  app.get('/account/export', (c) => {
+    const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
+    c.header('content-disposition', 'attachment; filename="good-terms-data.json"');
+    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'),
+      activity: mine('SELECT * FROM events WHERE user_id=?'), rent_dates_entered: mine('SELECT * FROM rents WHERE by_id=?'), lease_answers: mine('SELECT * FROM lease_answers WHERE user_id=?'), files_added: mine('SELECT id, home_id, name, type, size, at FROM files WHERE user_id=?') });
+  });
+  app.post('/account/delete', async (c) => {
+    const u = c.get('user'); limit(`in:${u.email.toLowerCase()}`, 10, 9e5); await auth.signIn({ email: u.email, password: (await form(c)).password });
+    const keys = db.tx(() => {
+      const gone = [];
+      for (const h of core.homesOf(u.id)) {
+        if (core.view(h.id, u.id).other) { db.run('UPDATE homes SET closed=1, rev=rev+1 WHERE id=?', h.id); db.run('DELETE FROM changes WHERE home_id=?', h.id); db.run('DELETE FROM lease_answers WHERE home_id=?', h.id); continue; }
+        gone.push(...db.all('SELECT key FROM files WHERE home_id=?', h.id).map((f) => f.key));
+        for (const t of ['events', 'praise']) db.run(`DELETE FROM ${t} WHERE item_id IN (SELECT id FROM items WHERE home_id=?)`, h.id);
+        for (const t of ['files', 'items', 'messages', 'rents', 'changes', 'invites', 'lease_answers', 'commitments', 'members']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id);
+        db.run('DELETE FROM homes WHERE id=?', h.id);
+      }
+      for (const t of ['sessions', 'resets', 'shares']) db.run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+      db.run("UPDATE users SET name='Former member', email=NULL, pass=NULL WHERE id=?", u.id);
+      return gone;
+    });
+    await Promise.all(keys.map((k) => rm(join(fileDir, k), { force: true })));
+    deleteCookie(c, COOKIE, cookie); return back(c, '/', 'Your account has been deleted.');
+  });
+
+  // ---- One home. Every route below has already checked that the person belongs to it. ----
+  const home = new Hono();
+  home.use(async (c, next) => {
+    const id = Number(c.req.param('home')), v = Number.isSafeInteger(id) ? core.view(id, c.get('user').id) : null;
+    if (!v) return missing(c);
+    core.sweep(id); c.set('v', core.view(id, c.get('user').id)); await next();
+  });
+  const frame = (c, tab, title, body) => {
+    const v = c.get('v'), id = v.home.id, me = v.me.user_id, { rev } = core.view(id, me).home;
+    return show(c, title, views.homeFrame({ v, tab, unread: tab === '/messages' ? 0 : core.unread(id, me), waiting: core.waiting(id, me), invite: core.inviteFor(id), origin: appUrl }, body), { role: v.me.role, poll: v.other && { url: `/h/${id}/version`, rev } });
+  };
+  const ids = (c) => [c.get('v').home.id, c.get('user').id];
+  home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
+  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.homeTab({ v, items: core.items(id), today: core.today(), change: core.change(id), leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })); });
+  home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)) })));
+  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: core.change(id), today: core.today(), files: db.all('SELECT * FROM files WHERE home_id=? AND item_id IS NULL ORDER BY id DESC', id) })); });
+  home.get('/record', (c) => { const v = c.get('v'), { me, other } = v, id = v.home.id;
+    return frame(c, '/record', 'Record', views.recordTab({ v, mine: core.record(me.user_id, me.role, id), theirs: other && core.record(other.user_id, other.role, id), all: core.record(me.user_id, me.role), shares: core.shares(me.user_id, me.role), origin: appUrl })); });
+
+  async function saveFile(c, file, itemId) {
+    const [id, user] = ids(c); core.member(id, user);
+    if (!(file instanceof File) || !file.size) throw new UserError('Please choose a file.');
+    if (file.size > MAX_FILE) throw new UserError('Files can be up to 10 MB.');
+    const body = Buffer.from(await file.arrayBuffer()), type = sniff(body);
+    if (!type || (itemId && !type.startsWith('image/'))) throw new UserError(itemId ? 'Please choose a JPEG, PNG or WebP photo.' : 'Please choose a PDF, JPEG, PNG or WebP file.');
+    if (itemId && !db.get('SELECT 1 FROM items WHERE id=? AND home_id=?', itemId, id)) throw new UserError('That request is not available.');
+    if (db.get('SELECT count(*) n FROM files WHERE home_id=?', id).n >= MAX_FILES) throw new UserError(`A home can hold up to ${MAX_FILES} files.`);
+    const key = randomUUID(), name = text(file.name.split(/[/\\]/).pop().slice(-120), 120, 'a file name');
+    await writeFile(join(fileDir, key), body, { mode: 0o600 });
+    db.run('INSERT INTO files(home_id,item_id,user_id,name,type,size,key,at) VALUES(?,?,?,?,?,?,?,?)', id, itemId || null, user, name, type, body.length, key, now()); core.touch(id);
+  }
+  home.get('/files/:file', async (c) => {
+    const f = db.get('SELECT * FROM files WHERE id=? AND home_id=?', Number(c.req.param('file')), c.get('v').home.id); if (!f) return missing(c);
+    return c.body(await readFile(join(fileDir, f.key)), 200, { 'content-type': f.type, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
+      'content-disposition': `${f.type === 'application/pdf' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}` });
+  });
+  home.post('/files', async (c) => { const f = await form(c), item = Number(f.item) || null; await saveFile(c, f.file, item); return back(c, `/h/${ids(c)[0]}${item ? '' : '/lease'}`, 'Added.'); });
+
+  home.post('/items', async (c) => {
+    const f = await form(c), [id, user] = ids(c), photo = f.file instanceof File && f.file.size ? f.file : null;
+    if (photo && !sniff(Buffer.from(await photo.slice(0, 16).arrayBuffer()))?.startsWith('image/')) throw new UserError('Please choose a JPEG, PNG or WebP photo.');
+    const item = core.addItem(id, user, { ...f, slots: slots(f) }); if (photo) await saveFile(c, photo, item);
+    const renter = c.get('v').me.role === 'renter';
+    tell(id, user, renter ? `New repair request${f.urgent ? ' (urgent)' : ''}` : 'A visit to agree on', renter ? 'reported something at home. Please reply with times that work.' : 'would like to visit. Please pick a time that suits you.');
+    return back(c, `/h/${id}`, c.get('v').other ? `Sent to ${c.get('v').other.name}.` : 'Saved. They\'ll see it once they join.');
+  });
+  home.post('/items/:item/praise', async (c) => { core.praise(...ids(c), Number(c.req.param('item')), (await form(c)).word); return back(c, `/h/${ids(c)[0]}`); });
+  home.post('/items/:item/:action', async (c) => {
+    const f = await form(c), [id, user] = ids(c), action = c.req.param('action'), before = c.get('v').me.role;
+    const it = core.act(id, user, Number(c.req.param('item')), action, { ...f, slots: slots(f) });
+    if (action !== 'note' && turnRole(it) !== before && turnRole(it)) tell(id, user, `Your turn: ${it.title}`, 'updated this, and it\'s now with you.');
+    return back(c, `/h/${id}`, action === 'note' ? 'Note added.' : 'Updated.');
+  });
+  home.post('/claims', async (c) => { const [id, user] = ids(c); core.claimVisit(id, user, (await form(c)).day); tell(id, user, 'Please take a look at your record', 'reported something that needs your view. It only counts if you agree.'); return back(c, `/h/${id}`, 'Sent. It counts only if they agree.'); });
+  home.post('/messages', async (c) => {
+    const [id, user] = ids(c); limit(`msg:${user}`, 60, 6e5); core.addMessage(id, user, (await form(c)).body);
+    const { other } = c.get('v'), hour = Math.floor(now() / 36e5); // at most one email an hour
+    if (other && db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `msg:${id}:${other.user_id}:${hour}`, now()).changes) tell(id, user, 'You have a new message', 'sent you a message.', '/messages');
+    return c.redirect(`/h/${id}/messages#compose`, 303);
+  });
+  home.post('/lease', async (c) => { const [id, user] = ids(c), a = (await form(c)).answer; core.answerLease(id, user, a); if (a) tell(id, user, 'Lease check-in', core.lease(id, user).both ? 'answered, so you can now see each other\'s replies.' : 'answered the lease check-in. Neither of you sees the other\'s reply until you both have.', '/lease'); return c.redirect(`/h/${id}/lease`, 303); });
+  home.post('/lease/clear', (c) => { core.clearLease(...ids(c)); return c.redirect(`/h/${ids(c)[0]}/lease`, 303); });
+  home.post('/rent/:period', async (c) => { const [id, user] = ids(c); core.setRent(id, user, c.req.param('period'), (await form(c)).day); tell(id, user, 'A rent date to check', 'entered the day rent was paid. Please check that you agree.', '/lease'); return back(c, `/h/${id}/lease`, 'Saved. It counts once they agree.'); });
+  home.post('/rent/:period/agree', async (c) => { core.agreeRent(...ids(c), c.req.param('period'), (await form(c)).day); return back(c, `/h/${ids(c)[0]}/lease`, 'You both agree.'); });
+  home.post('/changes', async (c) => { const [id, user] = ids(c); core.propose(id, user, await form(c)); if (c.get('v').other) tell(id, user, 'A change to agree on', 'suggested a change to your home\'s details.'); return back(c, `/h/${id}/lease`, c.get('v').other ? 'Sent. Nothing changes until they agree.' : 'Saved.'); });
+  home.post('/changes/:change/:answer{yes|no}', (c) => { const yes = c.req.param('answer') === 'yes'; core.answerChange(...ids(c), c.req.param('change'), yes); return back(c, `/h/${ids(c)[0]}`, yes ? 'Agreed and updated.' : 'Nothing was changed.'); });
+  home.post('/invite', (c) => { core.newInvite(...ids(c)); return back(c, `/h/${ids(c)[0]}`, 'New link ready. The old one no longer works.'); });
+  home.post('/record/:entry/:action', async (c) => { const a = c.req.param('action'); core.answerCommitment(...ids(c), Number(c.req.param('entry')), a, (await form(c)).reason); return back(c, `/h/${ids(c)[0]}${['accept', 'dispute'].includes(a) ? '' : '/record'}`, 'Saved.'); });
+  app.route('/h/:home', home);
+
+  const recordPage = (c, id) => (core.view(Number(id), c.get('user').id) ? `/h/${Number(id)}/record` : '/homes');
+  app.post('/share/:role{renter|landlord}', async (c) => { const f = await form(c), shown = [f.show ?? []].flat(), role = c.req.param('role');
+    core.share(c.get('user').id, role, ['rent', 'reply', 'access', 'repair', 'visit'].filter((k) => !shown.includes(k))); return back(c, recordPage(c, f.home), 'Your link is ready.'); });
+  app.post('/share/:id/stop', async (c) => { core.stopShare(c.get('user').id, Number(c.req.param('id'))); return back(c, recordPage(c, (await form(c)).home), 'Sharing stopped. That link no longer works.'); });
+  return { app, core };
+}
