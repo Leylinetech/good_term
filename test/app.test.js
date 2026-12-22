@@ -10,10 +10,10 @@ import { runJobs } from '../src/jobs.js';
 import { createMailer } from '../src/mail.js';
 
 const URL_ = 'https://goodterms.test', dirs = []; after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
-function setup() {
+function setup(options) {
   const dataDir = mkdtempSync(join(tmpdir(), 'gt-')); dirs.push(dataDir);
   let t = Date.parse('2027-01-11T15:00:00Z'); const sent = [], db = openDb(':memory:'), mailer = { enabled: true, send: async (to, subject, body) => { sent.push({ to, subject, body }); return true; } };
-  const { app, core } = createApp({ db, mailer, dataDir, appUrl: URL_, production: true, now: () => t });
+  const { app, core } = createApp({ db, mailer, dataDir, appUrl: URL_, production: true, now: () => t, ...options });
   function person() {
     let jar = {};
     const go = async (method, path, form, headers = {}) => {
@@ -61,6 +61,15 @@ test('every page of a home opens for both people, joined or not, open or closed'
 test('the Home tab points to things waiting in the Lease tab', async () => {
   const s = setup(), { d, m, home } = await s.pair(); assert.match((await d.get(home)).text, /Nothing is waiting on you/);
   await m.post(`${home}/lease`, { answer: 'year' }); assert.match((await d.get(home)).text, /1 thing for you in the Lease tab/); assert.ok(!/Stay for another year/.test((await d.get(`${home}/lease`)).text));
+});
+test('a private test needs the sign-up code or a working invitation', async () => {
+  const s = setup({ signupCode: 'maple-1234' }), d = s.person(), who = (n) => ({ name: n, email: `${n}@example.test`, password: 'long enough 1' });
+  assert.match((await d.get('/signup')).text, /Sign-up code/);
+  for (const extra of [{}, { code: 'nope' }, { next: '/invite/made-up' }, { next: '/homes' }]) assert.equal((await d.post('/signup', { ...who('dan'), ...extra })).status, 400);
+  assert.equal((await d.post('/signup', { ...who('dan'), code: ' maple-1234 ' })).status, 303);
+  const home = (await d.post('/homes/new', { role: 'landlord', label: 'Condo', rent: '2350', rent_day: '1', lease_end: '' })).to, next = (await d.get(home)).text.match(/\/invite\/[\w-]+/)[0], m = s.person();
+  assert.ok(!/Sign-up code/.test((await m.get(`/signup?next=${next}`)).text)); assert.equal((await m.post('/signup', { ...who('may'), next })).to, next);
+  assert.equal((await m.post(next)).to, home); assert.equal((await s.person().post('/signup', { ...who('eve'), next })).status, 400, 'a used invitation is not a way in');
 });
 test('strangers see nothing', async () => {
   const s = setup(), { m, home } = await s.pair(), f = new FormData(); f.set('file', new File([PNG], 'lease.png')); await m.post(`${home}/files`, f);

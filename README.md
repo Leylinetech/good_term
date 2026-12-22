@@ -46,13 +46,23 @@ The rules are in `src/core.js`, with tests in `test/core.test.js`.
 | `DATA_DIR` | Where the database and uploads are kept. Default `./data` |
 | `PORT` | Default 3000 |
 | `MAIL_API_KEY`, `MAIL_FROM` | A [Resend](https://resend.com) key and sender address. Without them, emails print to the log and password reset is off |
+| `SIGNUP_CODE` | If set, new people need this code or a working invitation |
 | `CLIENT_IP_HEADER` | The header your host uses for the visitor's address, such as `fly-client-ip`. Set it only if your host always overwrites that header |
 
 Keep keys in your host's secret settings, not in these files.
 
 ## Going live
 
-`Dockerfile` and `fly.toml` are set up for one small server in Toronto. Run only one copy, because the database is a single file. `npm run backup -- some-folder` copies everything safely while the app runs. Schedule it, and keep the copies somewhere else.
+Every change to `main` is tested, then put online at Fly.io in Toronto by `.github/workflows/deploy.yml`. It needs two repository secrets (**Settings → Secrets and variables → Actions → New repository secret**):
+
+| Secret | What it is |
+|---|---|
+| `FLY_API_TOKEN` | An organization token from your [Fly.io dashboard](https://fly.io/dashboard), under **Tokens** |
+| `SIGNUP_CODE` | A code you make up: 8 to 64 letters, numbers or dashes. New people need it, or an invitation from someone already in |
+
+Add a payment card to Fly.io first. Without one, its trial stops the app every few minutes.
+
+Run only one copy, because the database is a single file. `npm run backup -- some-folder` copies everything safely while the app runs. Schedule it, and keep the copies somewhere else.
 
 **Before real people use it:** have an Ontario lawyer review the record and sharing features (privacy law and the Consumer Reporting Act), write a privacy policy and terms, set up email and backups, and get a security review.
 

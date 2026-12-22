@@ -37,9 +37,10 @@ const RULES = html`<ul class="rules"><li><h3>Actions count, opinions don't</h3><
 <li><h3>Both people are measured</h3><p>Landlords on replies, repairs and visits. Renters on rent dates, replies and access.</p></li>
 <li><h3>Asking for help never hurts you</h3><p>Reporting a repair isn't scored. Agreeing on a new date before the old one passes isn't a miss.</p></li>
 <li><h3>Your record belongs to you</h3><p>Nobody can search for you. You choose what to share, and when to stop.</p></li></ul>`;
-export const signUp = (next) => html`<section class="panel narrow"><h1>Create an account</h1>${post('/signup', html`<input type="hidden" name="next" value="${next}">
+export const signUp = (next, askCode) => html`<section class="panel narrow"><h1>Create an account</h1>${post('/signup', html`<input type="hidden" name="next" value="${next}">
 ${field('Your name', html`<input name="name" autocomplete="name" required maxlength="60">`)}${field('Email', html`<input name="email" type="email" autocomplete="email" required maxlength="200">`)}
-${field('Password', html`<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200">`, 'At least 10 characters')}<button class="go">Create account</button>`)}
+${field('Password', html`<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200">`, 'At least 10 characters')}
+${askCode ? field('Sign-up code', html`<input name="code" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="64">`, 'This is a private test. Ask the person who told you about it.') : ''}<button class="go">Create account</button>`)}
 <p>Already have one? <a href="/login${next && `?next=${encodeURIComponent(next)}`}">Sign in</a></p></section>`;
 export const signIn = (next) => html`<section class="panel narrow"><h1>Sign in</h1>${post('/login', html`<input type="hidden" name="next" value="${next}">
 ${field('Email', html`<input name="email" type="email" autocomplete="email" required>`)}${field('Password', html`<input name="password" type="password" autocomplete="current-password" required>`)}<button class="go">Sign in</button>`)}

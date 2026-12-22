@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -31,10 +31,13 @@ function sniff(b) {
 }
 const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
 
-export function createApp({ db, mailer, dataDir, appUrl, production = false, ipHeader = '', now = Date.now }) {
+export function createApp({ db, mailer, dataDir, appUrl, production = false, ipHeader = '', signupCode = '', now = Date.now }) {
   const core = createCore(db, now), auth = createAuth(db, now), limit = createLimiter(now), assets = loadAssets(), app = new Hono();
   const fileDir = join(dataDir, 'files'); mkdirSync(fileDir, { recursive: true });
   const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
+  /** While testing privately, new people need the code or a working invitation. */
+  const needsCode = (next) => Boolean(signupCode) && !core.invite(/^\/invite\/([\w-]+)$/.exec(next ?? '')?.[1] ?? '');
+  const sameText = (a, b) => { const [x, y] = [a, b].map((v) => createHash('sha256').update(String(v ?? '').trim()).digest()); return timingSafeEqual(x, y); };
   const ip = (c) => (ipHeader && c.req.header(ipHeader)) || 'local';
 
   app.use(async (c, next) => {
@@ -87,9 +90,11 @@ export function createApp({ db, mailer, dataDir, appUrl, production = false, ipH
 
   // ---- Accounts ----
   app.get('/', (c) => (c.get('user') ? c.redirect('/homes') : show(c, 'A shared home record', views.landing(), { street: true })));
-  app.get('/signup', (c) => show(c, 'Create an account', views.signUp(localPath(c.req.query('next'))), { street: true }));
+  app.get('/signup', (c) => { const next = localPath(c.req.query('next')); return show(c, 'Create an account', views.signUp(next, needsCode(next)), { street: true }); });
   app.get('/login', (c) => show(c, 'Sign in', views.signIn(localPath(c.req.query('next'))), { street: true }));
-  app.post('/signup', async (c) => { limit(`up:${ip(c)}`, 20, 36e5); const f = await form(c); return enter(c, await auth.signUp(f), f.next); });
+  app.post('/signup', async (c) => { limit(`up:${ip(c)}`, 20, 36e5); const f = await form(c);
+    if (needsCode(f.next) && !sameText(f.code, signupCode)) throw new UserError("That sign-up code isn't right.");
+    return enter(c, await auth.signUp(f), f.next); });
   app.post('/login', async (c) => { const f = await form(c); limit(`in:${String(f.email).toLowerCase()}`, 10, 9e5); limit(`inip:${ip(c)}`, 60, 9e5); return enter(c, await auth.signIn(f), f.next); });
   app.post('/logout', (c) => { auth.signOut(getCookie(c, COOKIE)); deleteCookie(c, COOKIE, cookie); return c.redirect('/', 303); });
   app.get('/forgot', (c) => show(c, 'Reset your password', views.forgot(mailer.enabled), { street: true }));

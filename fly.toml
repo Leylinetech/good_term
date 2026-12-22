@@ -1,9 +1,9 @@
-# Hosting on Fly.io in Toronto. Change "app" and APP_URL to your own.
-app = "good-terms-change-me"
+# Hosting on Fly.io in Toronto. To use another name, change both "app" and APP_URL.
+app = "good-terms-yyz-4t7q"
 primary_region = "yyz"
 
 [env]
-  APP_URL = "https://good-terms-change-me.fly.dev"
+  APP_URL = "https://good-terms-yyz-4t7q.fly.dev"
   CLIENT_IP_HEADER = "fly-client-ip"
 
 [mounts]
