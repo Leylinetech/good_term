@@ -44,6 +44,10 @@ Anyone with an account can list a place or browse. Addresses stay hidden until a
 
 Set `MODERATOR_EMAIL` to your own account's email to review reported listings at `/reports`. Create that account first, because email addresses aren't verified yet. The same page can add and remove 12 made-up sample listings for testing.
 
+## Rental rules
+
+Good Terms follows the rental rules of the province a home is in: visit hours, notice, deposits, rent increases, lease forms and local time. They live in `src/rules.js` with their official sources. What is covered, and what isn't, is in `docs/rental-rules.md`.
+
 ## Profiles
 
 Each person can have a renter profile and a landlord profile at `/profile`. Who sees what, and when, is in `docs/profiles.md`.
@@ -58,7 +62,7 @@ Each person can have a renter profile and a landlord profile at `/profile`. Who 
 | `MAIL_API_KEY`, `MAIL_FROM` | A [Resend](https://resend.com) key and sender address. Without them, emails print to the log and password reset is off |
 | `SIGNUP_CODE` | If set, new people need this code or a working invitation |
 | `MODERATOR_EMAIL` | The account that reviews reported listings |
-| `REFERENCES` | `on` lets people ask one past landlord or renter for a reference. Off by default. Get legal advice first: passing on information about renters may count as consumer reporting in Ontario |
+| `REFERENCES` | `on` lets people ask one past landlord or renter for a reference. Off by default. Get legal advice first: passing on information about renters may count as consumer reporting |
 | `CLIENT_IP_HEADER` | The header your host uses for the visitor's address, such as `fly-client-ip`. Set it only if your host always overwrites that header |
 
 Keep keys in your host's secret settings, not in these files.
@@ -88,7 +92,7 @@ npm run cloudflare
 
 The app itself doesn't depend on Cloudflare. `src/worker.js` and `src/cloud.js` are the only Cloudflare parts, and `src/server.js`, `src/db.js` and `src/disk.js` do the same job on any server. `Dockerfile` works with most hosts, and `fly.toml` is a starting point for Fly.io in Toronto. Run only one copy, because the database is a single file. `npm run backup -- some-folder` copies everything safely while the app runs.
 
-**Before real people use it:** have an Ontario lawyer review the record and sharing features (privacy law and the Consumer Reporting Act), write a privacy policy and terms, set up email and backups, and get a security review.
+**Before real people use it:** have a lawyer review the rules for each province you open in, and the record and sharing features (privacy and consumer reporting laws), write a privacy policy and terms, set up email and backups, and get a security review.
 
 ## Not built yet
 

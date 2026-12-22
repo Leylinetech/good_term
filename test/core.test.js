@@ -134,13 +134,14 @@ test('lease answers stay private until both have replied', () => {
   refuses(() => s.core.answerLease(s.home, s.daniel, 'month'), /both answered/);
 });
 test('changing the home details takes both people', () => {
-  const s = setup(); s.core.propose(s.home, s.daniel, { ...s.details, rent: '2400' });
+  const s = setup(); refuses(() => s.core.propose(s.home, s.daniel, { ...s.details, rent: '2400' }), /official written notice.*90 days/); s.core.propose(s.home, s.daniel, { ...s.details, rent: '2300' });
+  s.core.propose(s.home, s.daniel, { ...s.details, rent: '2400', notice: '1' });
   const c = s.core.change(s.home); refuses(() => s.core.answerChange(s.home, s.daniel, c.id, true), /other person/);
   assert.equal(s.core.view(s.home, s.maya).home.rent_cents, 235000);
-  s.core.propose(s.home, s.daniel, { ...s.details, rent: '2900' });
+  s.core.propose(s.home, s.daniel, { ...s.details, rent: '2900', notice: '1' });
   refuses(() => s.core.answerChange(s.home, s.maya, c.id, true), /updated/);
   const old = s.core.change(s.home).id; s.core.answerChange(s.home, s.maya, old, false);
-  s.core.propose(s.home, s.daniel, { ...s.details, rent: '2900' }); refuses(() => s.core.answerChange(s.home, s.maya, old, true), /updated/);
+  s.core.propose(s.home, s.daniel, { ...s.details, rent: '2900', notice: '1' }); refuses(() => s.core.answerChange(s.home, s.maya, old, true), /updated/);
   s.core.answerChange(s.home, s.maya, s.core.change(s.home).id, true); assert.equal(s.core.view(s.home, s.maya).home.rent_cents, 290000);
   s.core.propose(s.home, s.maya, { close: '1' }); s.core.answerChange(s.home, s.daniel, s.core.change(s.home).id, true);
   refuses(() => s.report(), /closed/);

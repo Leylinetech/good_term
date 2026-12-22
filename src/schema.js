@@ -71,4 +71,6 @@ CREATE TABLE IF NOT EXISTS enquiry_marks(
   id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL REFERENCES enquiries(id), user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL CHECK(kind IN ('answer','viewing')), ref TEXT NOT NULL,
   kept INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'counted' CHECK(status IN ('counted','claimed','disputed')), day TEXT NOT NULL, UNIQUE(enquiry_id, user_id, kind, ref));
 CREATE INDEX IF NOT EXISTS enquiry_marks_user ON enquiry_marks(user_id);
+CREATE TABLE IF NOT EXISTS home_places(home_id INTEGER PRIMARY KEY REFERENCES homes(id), province TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS listing_places(listing_id INTEGER PRIMARY KEY REFERENCES listings(id), province TEXT NOT NULL);
 `;

@@ -21,7 +21,7 @@ export function setup(options) {
   async function pair() {
     const d = person(), m = person();
     await d.post('/signup', { name: 'Daniel', email: 'daniel@example.test', password: 'long enough 1' });
-    const home = (await d.post('/homes/new', { role: 'landlord', label: 'Condo', rent: '2350', rent_day: '1', lease_end: '2027-04-30' })).to;
+    const home = (await d.post('/homes/new', { role: 'landlord', province: 'ON', label: 'Condo', rent: '2350', rent_day: '1', lease_end: '2027-04-30' })).to;
     const alone = (await d.get(home)).text, invite = alone.match(/\/invite\/[\w-]+/)[0], rev = Number(alone.match(/data-rev="(\d+)"/)[1]);
     const r = await m.post('/signup', { name: 'Maya', email: 'maya@example.test', password: 'long enough 2', next: invite }); assert.equal(r.to, invite);
     assert.equal((await m.post(invite)).to, home); assert.ok(JSON.parse((await d.get(`${home}/version`)).text).rev > rev, 'the page that was waiting refreshes'); return { d, m, home };
@@ -29,7 +29,7 @@ export function setup(options) {
   return { app, core, db, sent, person, pair, files, mailer, days: (n) => { t += n * 864e5; } };
 }
 
-export const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
+export const PLACE = { title: 'Sunny <b>flat</b>', kind: 'Condo', bedrooms: '1', province: 'ON', rent: '2300', available: '2027-02-01', area: 'West End', near: 'Christie station', address: '12 Hidden Lane', details: 'Quiet street', included: 'Heat' };
 /** Dan has listed a place, and May might want it. */
 export async function market(options) {
   const s = setup(options), join = async (n) => { const p = s.person(); await p.post('/signup', { name: `${n} Smith`, email: `${n.toLowerCase()}@example.test`, password: 'long enough 1' }); return p; };

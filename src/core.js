@@ -1,4 +1,5 @@
 // The rules of Good Terms: whose turn it is, when it is due, and what goes on each person's record.
+import { DEFAULT, daysAhead, isOpenProvince, rulesFor, visitProblem } from './rules.js';
 import { randomBytes } from 'node:crypto';
 import { addDays, daysBetween, fmtDay, fmtMonth, fmtSlot, isDay, isTime, localDay, localStamp, rentDue } from './dates.js';
 
@@ -38,6 +39,17 @@ const token = () => randomBytes(24).toString('base64url');
 
 export function createCore(db, now = Date.now) {
   const today = () => localDay(now());
+  /** Dates and times follow the clock where the home is. */
+  const provinceOf = (homeId) => db.get('SELECT province FROM home_places WHERE home_id=?', homeId)?.province ?? null;
+  const zoneAt = (homeId) => rulesFor(provinceOf(homeId)).zone;
+  const dayAt = (homeId) => localDay(now(), zoneAt(homeId));
+  const checkProvince = (p) => (isOpenProvince(p) ? p : fail(p === 'QC' ? 'Good Terms is not open in Quebec yet. It needs a French version first.' : 'Please choose the province.'));
+  function setProvince(homeId, province) {
+    checkProvince(province);
+    db.run('INSERT INTO home_places VALUES(?,?) ON CONFLICT(home_id) DO UPDATE SET province=excluded.province', homeId, province); touch(homeId);
+  }
+  /** For homes made before provinces were added. Later changes go through propose, so both people agree. */
+  const choosePlace = (homeId, userId, province) => db.tx(() => { const { home } = member(homeId, userId); if (home.place) fail('The province is already set for this home.'); setProvince(homeId, province); });
   const touch = (homeId) => db.run('UPDATE homes SET rev=rev+1 WHERE id=?', homeId);
 
   // ---- Homes and people ----
@@ -55,6 +67,7 @@ export function createCore(db, now = Date.now) {
     const h = homeFields(fields);
     const id = Number(db.run('INSERT INTO homes(label,address,rent_cents,rent_day,lease_end,created) VALUES(?,?,?,?,?,?)', h.label, h.address, h.rent_cents, h.rent_day, h.lease_end, now()).lastInsertRowid);
     db.run('INSERT INTO members(home_id,user_id,role,joined,last_read) VALUES(?,?,?,?,?)', id, userId, role, now(), 0);
+    if (fields.province) setProvince(id, fields.province);
     newInvite(id, userId);
     return id;
   });
@@ -64,6 +77,7 @@ export function createCore(db, now = Date.now) {
     const people = db.all('SELECT m.*, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id WHERE home_id=?', homeId);
     const me = people.find((p) => p.user_id === userId);
     if (!home || !me) return null;
+    home.place = provinceOf(homeId); home.province = home.place ?? DEFAULT; home.zone = rulesFor(home.province).zone;
     return { home, me, other: people.find((p) => p.user_id !== userId) ?? null, people };
   }
   const member = (homeId, userId, { open = true, both = false } = {}) => {
@@ -110,7 +124,7 @@ export function createCore(db, now = Date.now) {
   /** Records the outcome of the current step. A repair only counts as kept once the renter confirms it. */
   function settle(it) {
     if (!tracked(it)) return;
-    const late = Math.max(0, daysBetween(it.due, today()));
+    const late = Math.max(0, daysBetween(it.due, dayAt(it.home_id)));
     if (it.stage === 'booked' && !late) return;
     const s = STAGES[it.stage];
     commit(it.home_id, holder(it.home_id, s.role), s.category, refOf(it), { kept: !late, late, label: `${LABEL[it.stage]} ${it.title}` });
@@ -119,10 +133,10 @@ export function createCore(db, now = Date.now) {
   const sweep = (homeId) => db.tx(() => {
     if (db.get('SELECT closed FROM homes WHERE id=?', homeId)?.closed || db.all('SELECT 1 FROM members WHERE home_id=?', homeId).length < 2) return [];
     const fresh = [];
-    for (const it of db.all("SELECT * FROM items WHERE home_id=? AND stage IN ('reply','choose','booked','confirm') AND due<?", homeId, today())) {
+    for (const it of db.all("SELECT * FROM items WHERE home_id=? AND stage IN ('reply','choose','booked','confirm') AND due<?", homeId, dayAt(homeId))) {
       if (!db.get('SELECT 1 FROM commitments WHERE ref=?', refOf(it))) { fresh.push(it); touch(homeId); }
       settle(it);
-      if (it.stage === 'confirm' && daysBetween(it.due, today()) >= AUTO_CLOSE_DAYS) {
+      if (it.stage === 'confirm' && daysBetween(it.due, dayAt(homeId)) >= AUTO_CLOSE_DAYS) {
         finish(it); log(it, null, 'was closed because nobody said it still needs work');
         db.run("UPDATE items SET stage='closed', due=NULL, updated=? WHERE id=?", now(), it.id);
       }
@@ -136,18 +150,19 @@ export function createCore(db, now = Date.now) {
 
   // ---- Repairs and visits ----
   const log = (it, userId, t, note = '') => db.run('INSERT INTO events(item_id,user_id,text,note,at) VALUES(?,?,?,?,?)', it.id, userId, t, note, now());
-  const replyDue = (urgent) => addDays(today(), urgent ? REPLY_DAYS.urgent : REPLY_DAYS.normal);
-  const firstDue = (it) => (it.stage === 'reply' ? replyDue(it.urgent) : addDays(today(), CHOOSE_DAYS));
+  const replyDue = (urgent, homeId) => addDays(dayAt(homeId), urgent ? REPLY_DAYS.urgent : REPLY_DAYS.normal);
+  const firstDue = (it) => (it.stage === 'reply' ? replyDue(it.urgent, it.home_id) : addDays(dayAt(it.home_id), CHOOSE_DAYS));
 
-  function readSlots(list, urgent) {
-    const earliest = localStamp(now() + (urgent ? 0 : 864e5)), out = [];
+  /** visit: a landlord coming to a renter's home, where the province's entry rules apply in full. */
+  function readSlots(list, urgent, province = DEFAULT, visit = true) {
+    const { zone } = rulesFor(province), earliest = localStamp(now() + (urgent ? 0 : 864e5), zone), out = [];
     for (const s of list) {
       if (!s.date) continue; // an unused row
       if (!isDay(s.date) || !isTime(s.start) || !isTime(s.end)) fail('Each time needs a date, a start and an end.');
       if (s.end <= s.start) fail('Each time must end after it starts.');
-      if (s.start < '08:00' || s.end > '20:00') fail('Please offer times between 8 am and 8 pm.');
+      const problem = visitProblem(province, s, { urgent, visit }); if (problem) fail(problem);
       if (`${s.date}T${s.start}` < earliest) fail(urgent ? 'Please offer times that are still ahead.' : 'Please offer times at least 24 hours from now.');
-      if (s.date > addDays(today(), 90)) fail('Please offer times within the next 90 days.');
+      const far = daysAhead(province, visit); if (s.date > addDays(localDay(now(), zone), far)) fail(`Please offer times within the next ${far} days.`);
       out.push({ date: s.date, start: s.start, end: s.end });
     }
     if (!out.length) fail('Please offer at least one time.');
@@ -158,8 +173,8 @@ export function createCore(db, now = Date.now) {
     const visit = me.role === 'landlord';
     const urgent = !visit && f.urgent ? 1 : 0;
     if (!ROOMS.includes(f.room)) fail('Please choose where it is.');
-    const slots = visit ? readSlots(f.slots ?? [], false) : '[]';
-    const it = { stage: visit ? 'choose' : 'reply', urgent };
+    const slots = visit ? readSlots(f.slots ?? [], false, provinceOf(homeId) ?? DEFAULT) : '[]';
+    const it = { stage: visit ? 'choose' : 'reply', urgent, home_id: homeId };
     const id = Number(db.run('INSERT INTO items(home_id,kind,title,room,details,urgent,stage,due,slots,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
       homeId, visit ? 'visit' : 'repair', text(f.title, 80, 'a short title'), f.room, text(f.details, 2000, 'the details', 0), urgent, it.stage, firstDue(it), slots, now(), now()).lastInsertRowid);
     log({ id }, userId, visit ? 'asked to visit' : 'reported it');
@@ -174,31 +189,31 @@ export function createCore(db, now = Date.now) {
   /** Every step a person can take. `at` lists the stages where it is allowed. */
   const ACTIONS = {
     offer: { role: 'landlord', at: ['reply'], run(it, u, f, note) {
-      const slots = readSlots(f.slots ?? [], it.urgent); settle(it);
-      go(it, 'choose', addDays(today(), it.urgent ? 1 : CHOOSE_DAYS), { slots }); log(it, u, 'replied and offered times', note); } },
+      const slots = readSlots(f.slots ?? [], it.urgent, provinceOf(it.home_id) ?? DEFAULT); settle(it);
+      go(it, 'choose', addDays(dayAt(it.home_id), it.urgent ? 1 : CHOOSE_DAYS), { slots }); log(it, u, 'replied and offered times', note); } },
     pick: { role: 'renter', at: ['choose'], run(it, u, f, note) {
       const s = JSON.parse(it.slots)[Number(f.slot)] ?? fail('Please pick one of the offered times.');
-      if (`${s.date}T${s.end}` <= localStamp(now())) fail('That time has passed. Please ask for other times.');
+      if (`${s.date}T${s.end}` <= localStamp(now(), zoneAt(it.home_id))) fail('That time has passed. Please ask for other times.');
       settle(it); go(it, 'booked', s.date, { slot: JSON.stringify(s), booked_ref: `item:${it.id}:${it.seq + 1}` });
       commit(it.home_id, holder(it.home_id, 'landlord'), 'visit', `visit:${it.id}:${it.seq}`, { kept: true, label: `Visit for ${it.title}` });
       log(it, u, `chose ${fmtSlot(s)}`, note); } },
     others: { role: 'renter', at: ['choose'], run(it, u, f, note) {
-      settle(it); go(it, 'reply', replyDue(it.urgent)); log(it, u, 'asked for other times', note); } },
+      settle(it); go(it, 'reply', replyDue(it.urgent, it.home_id)); log(it, u, 'asked for other times', note); } },
     move: { role: 'landlord', at: ['booked'], run(it, u, f, note) {
-      const slots = readSlots(f.slots ?? [], it.urgent); settle(it);
-      go(it, 'choose', addDays(today(), it.urgent ? 1 : CHOOSE_DAYS), { slots, slot: null, booked_ref: null }); log(it, u, 'suggested new times', note); } },
+      const slots = readSlots(f.slots ?? [], it.urgent, provinceOf(it.home_id) ?? DEFAULT); settle(it);
+      go(it, 'choose', addDays(dayAt(it.home_id), it.urgent ? 1 : CHOOSE_DAYS), { slots, slot: null, booked_ref: null }); log(it, u, 'suggested new times', note); } },
     done: { role: 'landlord', at: ['booked'], run(it, u, f, note) {
-      settle(it); go(it, 'confirm', addDays(today(), CONFIRM_DAYS)); log(it, u, it.kind === 'visit' ? 'said the visit is done' : 'said the repair is done', note); } },
+      settle(it); go(it, 'confirm', addDays(dayAt(it.home_id), CONFIRM_DAYS)); log(it, u, it.kind === 'visit' ? 'said the visit is done' : 'said the repair is done', note); } },
     noaccess: { role: 'landlord', at: ['booked'], run(it, u, f, note) {
-      if (today() < it.due) fail('You can say this on or after the day of the visit.');
+      if (dayAt(it.home_id) < it.due) fail('You can say this on or after the day of the visit.');
       db.run('DELETE FROM commitments WHERE ref=?', refOf(it));
       commit(it.home_id, holder(it.home_id, 'renter'), 'access', `access:${it.id}:${it.seq}`, { kept: false, label: `Access for ${it.title} on ${fmtDay(it.due)}`, status: 'claimed' });
-      go(it, 'reply', replyDue(it.urgent), { slot: null, booked_ref: null }); log(it, u, "said they couldn't get in", note); } },
+      go(it, 'reply', replyDue(it.urgent, it.home_id), { slot: null, booked_ref: null }); log(it, u, "said they couldn't get in", note); } },
     confirm: { role: 'renter', at: ['confirm'], run(it, u, f, note) {
       settle(it); finish(it); commit(it.home_id, u, 'access', `access:${it.id}:${it.seq}`, { kept: true, label: `Access for ${it.title}` });
       go(it, 'closed', null); log(it, u, it.kind === 'visit' ? 'confirmed the visit' : 'confirmed it works', note); } },
     notyet: { role: 'renter', at: ['confirm'], run(it, u, f, note) {
-      settle(it); go(it, 'reply', replyDue(it.urgent), { slot: null, booked_ref: null }); log(it, u, 'said it needs another look', note); } },
+      settle(it); go(it, 'reply', replyDue(it.urgent, it.home_id), { slot: null, booked_ref: null }); log(it, u, 'said it needs another look', note); } },
     withdraw: { at: ['reply', 'choose', 'booked'], run(it, u, f, note, me) {
       if (me.role !== (it.kind === 'visit' ? 'landlord' : 'renter')) fail('Only the person who started this can cancel it.');
       go(it, 'withdrawn', null); log(it, u, 'cancelled it', note); } },
@@ -226,7 +241,7 @@ export function createCore(db, now = Date.now) {
   });
   const items = (homeId) => db.all('SELECT * FROM items WHERE home_id=? ORDER BY urgent DESC, due, id DESC', homeId).map((it) => ({
     ...it, slots: JSON.parse(it.slots), slot: it.slot && JSON.parse(it.slot),
-    overdue: isOpen(it) && it.due < today(),
+    overdue: isOpen(it) && it.due < dayAt(homeId),
     events: db.all('SELECT * FROM events WHERE item_id=? ORDER BY id', it.id),
     files: db.all('SELECT * FROM files WHERE item_id=? ORDER BY id', it.id),
     praise: db.all('SELECT * FROM praise WHERE item_id=?', it.id),
@@ -236,7 +251,7 @@ export function createCore(db, now = Date.now) {
   const claimVisit = (homeId, userId, day) => db.tx(() => {
     const { me, other } = member(homeId, userId, { both: true });
     if (me.role !== 'renter') fail('Only the renter can report this.');
-    if (!isDay(day) || day > today() || day < addDays(today(), -30)) fail('Please choose a day in the last 30 days.');
+    if (!isDay(day) || day > dayAt(homeId) || day < addDays(dayAt(homeId), -30)) fail('Please choose a day in the last 30 days.');
     const ref = `unplanned:${homeId}:${day}`;
     if (db.get('SELECT 1 FROM commitments WHERE ref=?', ref)) fail('That day is already recorded.');
     commit(homeId, other.user_id, 'visit', ref, { kept: false, label: `Visit on ${fmtDay(day)} without an agreed time`, status: 'claimed' });
@@ -272,8 +287,8 @@ export function createCore(db, now = Date.now) {
   function rentRows(homeId) {
     const { home, people } = { home: db.get('SELECT * FROM homes WHERE id=?', homeId), people: db.all('SELECT joined FROM members WHERE home_id=?', homeId) };
     if (people.length < 2) return [];
-    const start = localDay(Math.max(...people.map((p) => p.joined))), out = [];
-    let [y, m] = today().split('-').map(Number);
+    const start = localDay(Math.max(...people.map((p) => p.joined)), zoneAt(homeId)), out = [];
+    let [y, m] = dayAt(homeId).split('-').map(Number);
     for (let i = 0; i < 12; i++) {
       const period = `${y}-${String(m).padStart(2, '0')}`, saved = db.get('SELECT * FROM rents WHERE home_id=? AND period=?', homeId, period);
       const due = saved?.due ?? rentDue(period, home.rent_day);
@@ -286,7 +301,7 @@ export function createCore(db, now = Date.now) {
     member(homeId, userId, { both: true });
     const r = rentRows(homeId).find((x) => x.period === period) ?? fail('That month is not available.');
     if (r.agreed) fail('You have both already agreed on this month.');
-    if (!isDay(day) || day > today() || day < addDays(r.due, -45)) fail('Please choose the day it was paid.');
+    if (!isDay(day) || day > dayAt(homeId) || day < addDays(r.due, -45)) fail('Please choose the day it was paid.');
     db.run(`INSERT INTO rents(home_id,period,due,paid_on,by_id) VALUES(?,?,?,?,?) ON CONFLICT(home_id,period) DO UPDATE SET paid_on=excluded.paid_on, by_id=excluded.by_id`, homeId, period, r.due, day, userId);
     touch(homeId);
   });
@@ -323,10 +338,11 @@ export function createCore(db, now = Date.now) {
   // ---- Changes to the home's details need both people ----
   const propose = (homeId, userId, f) => db.tx(() => {
     const { home, other } = member(homeId, userId);
-    const next = f.close ? { closed: 1 } : homeFields(f);
+    const next = f.close ? { closed: 1 } : { ...homeFields(f), ...(f.province ? { province: checkProvince(f.province) } : {}) };
     const data = Object.fromEntries(Object.entries(next).filter(([k, v]) => home[k] !== v));
     if (!Object.keys(data).length) fail('Nothing is different yet.');
     if (!other) return apply(homeId, data);
+    if (data.rent_cents > home.rent_cents && !f.notice) fail(`Rent can only go up after the official written notice. In ${rulesFor(home.province).name}: ${rulesFor(home.province).increase} Tick the box once that is done.`);
     if (db.get('SELECT 1 FROM changes WHERE home_id=? AND by_id<>?', homeId, userId)) fail('Please answer the other suggestion first.');
     db.run('DELETE FROM changes WHERE home_id=?', homeId); // a fresh id, so an old page can't agree to new terms
     db.run('INSERT INTO changes(home_id,by_id,data,at) VALUES(?,?,?,?)', homeId, userId, JSON.stringify(data), now());
@@ -335,6 +351,7 @@ export function createCore(db, now = Date.now) {
   function apply(homeId, data) {
     const allowed = ['label', 'address', 'rent_cents', 'rent_day', 'lease_end', 'closed'];
     for (const k of allowed) if (k in data) db.run(`UPDATE homes SET ${k}=? WHERE id=?`, data[k], homeId);
+    if ('province' in data) setProvince(homeId, data.province);
     if ('lease_end' in data) db.run('DELETE FROM lease_answers WHERE home_id=?', homeId);
     touch(homeId);
   }
@@ -396,7 +413,7 @@ export function createCore(db, now = Date.now) {
       homes: new Set(areas.flatMap((a) => a.list.map((c) => c.home_id))).size, praise: r.praise };
   }
 
-  return { db, now, today, homeFields, readSlots, createHome, view, member, homesOf, newInvite, inviteFor, invite, acceptInvite, sweep, addItem, act, praise, items,
+  return { db, now, today, dayAt, zoneAt, checkProvince, choosePlace, homeFields, readSlots, createHome, view, member, homesOf, newInvite, inviteFor, invite, acceptInvite, sweep, addItem, act, praise, items,
     claimVisit, answerCommitment, record, rentRows, setRent, agreeRent, lease, answerLease, clearLease, propose, change, answerChange,
     addMessage, messages, unread, waiting, leaseWaiting, share, shares, stopShare, shared, touch };
 }

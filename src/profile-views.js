@@ -1,3 +1,4 @@
+import { FAIR } from './rules.js';
 import { fmtLong } from './dates.js';
 import { LENGTHS, MANAGES, PRIVATE, PROMISES, QUESTIONS, REPLIES, STAY } from './profiles.js';
 import { button, field, first, html, plural, post } from './views.js';
@@ -43,7 +44,7 @@ export function form({ role, p, user, next }) {
 ${renter ? html`<div class="two">${field('Hoping to move around', html`<input type="date" name="move_in" value="${s.move_in}">`)}${field('How long you hope to stay', html`<select name="stay">${options(STAY, s.stay)}</select>`)}</div>${field('Most you want to pay a month', html`<input name="budget" inputmode="numeric" value="${s.budget}" placeholder="2400">`, 'Leave this out if you would rather not say. It can affect what you are offered.')}`
     : html`<div class="two">${field('Homes you rent out', html`<input name="homes" type="number" min="1" inputmode="numeric" value="${s.homes}">`)}${field('Landlord since', html`<input name="since" type="number" min="1940" inputmode="numeric" value="${s.since}" placeholder="2019">`)}</div>${field('Who looks after it', html`<select name="manages">${options(MANAGES, s.manages)}</select>`)}`}
 ${field('About you', html`<textarea name="about" rows="3" maxlength="300">${s.about}</textarea>`, renter ? 'What kind of home suits you? You never need to mention family, age, origin, religion, disability or where your money comes from.' : 'How do you like to work with a renter?')}
-${renter ? '' : field('How you choose a renter', html`<textarea name="choose" rows="2" maxlength="300" placeholder="The first person who has seen the place and wants it.">${s.choose}</textarea>`, "Ontario's Human Rights Code protects people from being turned away for things like family, age, origin or receiving assistance.")}
+${renter ? '' : field('How you choose a renter', html`<textarea name="choose" rows="2" maxlength="300" placeholder="The first person who has seen the place and wants it.">${s.choose}</textarea>`, FAIR)}
 <fieldset><legend>I promise to</legend>${PROMISES[role].map(([k, t]) => html`<label class="check"><input type="checkbox" name="promises" value="${k}"${s.promises.includes(k) ? html` checked` : ''}>${t}</label>`)}</fieldset><p class="small">When you share a home, your promises come along. The first three are counted there as kept or missed.</p>
 <label class="check"><input type="checkbox" name="so_far" value="1"${s.so_far ? html` checked` : ''}>Show how I've done so far</label><p class="small">How often you answered on time and came to viewings. Leave it off and nothing is said about it.</p>
 <h2>Private until an offer is accepted</h2><p class="small">Then you both see these, so you can write the lease.</p>

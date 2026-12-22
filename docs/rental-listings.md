@@ -9,6 +9,7 @@
 - A renter asks with a short message and up to three viewing times. The landlord has 3 days to answer. Each side always sees whose turn it is.
 - After a viewing is booked, the landlord can offer the place with the rent and dates. The renter accepts the terms, and the two sign a lease outside the app. Then each confirms the place is rented, in either order. Once both have, the shared home is created and opens for both, the listing closes, and everyone else is told. Until then either person can step back.
 - Landlords choose whether a listing shows their track record, including how many enquiries they answered on time. Renters choose whether to include theirs. It is all or nothing, and the other side is not warned when it's missing.
+- Every listing has a province, and its rules apply to viewing times, the lease and the shared home. Wording that plainly turns a group of people away is refused.
 - Listings show places, never renters. Nobody can search for a person.
 
 ## Safety
@@ -20,5 +21,5 @@
 ## Later, not built
 - **Phone number at sign-up.** Needs a paid text message service. Do this, with moderation people keep up with, before the sign-up code is removed.
 - **ID checks.** Use a specialist identity service, so the licence goes straight to them and never reaches Good Terms. Keep only "ID checked" and the date. Choose one that deletes the image, and offer a choice besides a driver's licence.
-- **Background or credit checks.** Only with written consent, only once a landlord is ready to offer, through a licensed provider. Needs the lawyer review first (Consumer Reporting Act, PIPEDA, Human Rights Code).
+- **Background or credit checks.** Only with written consent, only once a landlord is ready to offer, through a licensed provider. Needs the lawyer review first (consumer reporting, privacy and human rights laws in each province).
 - Applications, payments, map search, roommates.

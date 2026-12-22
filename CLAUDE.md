@@ -1,0 +1,12 @@
+# Good Terms
+
+**Always respect the rental laws of Canada and all of its provinces.** This covers every feature and all wording, not only Ontario.
+
+- Look rules up in `src/rules.js`. Never write one province's rule, form, hours, time zone or link into a page or a check.
+- Before adding or changing a rule, read the official source, link it in `src/rules.js`, and update `CHECKED`.
+- When provinces differ, follow the place where the home is. When a rule is unclear, choose the more careful option and say so in `docs/rental-rules.md`.
+- Don't open a province or territory (`open: true`) until its rules are in place and tested. Quebec also needs a French version.
+- Never present the app as legal advice, a legal notice, or a lease.
+- New features that collect or share details about people need a look at privacy, human rights and consumer reporting law first.
+
+Run `npm test` before pushing. New test files also go in the list in `test/cloudflare.test.js`.

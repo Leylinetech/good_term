@@ -23,4 +23,4 @@ New people see "New here". A missing profile is never pointed out to a landlord.
 Family, age, origin, religion, disability, source of income, income, photos of people, social insurance numbers and licence images. Public text can't contain phone numbers, emails or links.
 
 ## References are off
-They switch on with `REFERENCES=on`. Get legal advice first: passing on information about renters may count as consumer reporting in Ontario, which needs registration. Ask about the "so far" counts and shared records at the same time.
+They switch on with `REFERENCES=on`. Get legal advice first: passing on information about renters may count as consumer reporting, which can need registration. This has only been looked at for Ontario so far. Ask about the "so far" counts and shared records at the same time.

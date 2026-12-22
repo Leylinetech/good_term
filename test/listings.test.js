@@ -62,11 +62,11 @@ test('track records are shown only by choice', async () => {
 });
 test('searching, and listings that go quiet', async () => {
   const s = await market(), has = async (q) => (await s.may.get(`/listings?${q}`)).text.includes('Sunny');
-  assert.ok(await has('area=West+End&max=2300&beds=1')); for (const q of ['area=Midtown', 'max=2299', 'beds=2', 'page=2']) assert.ok(!(await has(q)), q); assert.ok(await has("area=%27+OR+1&max=abc&beds=x&page=-4"));
+  assert.ok(await has('area=West+End&max=2300&beds=1')); for (const q of ['area=Midtown', 'max=2299', 'beds=2', 'page=2']) assert.ok(!(await has(q)), q); assert.ok(!(await has("area=%27+OR+1"))); assert.ok(await has("max=abc&beds=x&page=-4&province=x")); for (const q of ['area=toronto', 'area=christie', 'province=ON']) assert.ok(await has(q), q); assert.ok(!(await has('province=NS')));
   s.days(46); await s.may.post('/login', { email: 'may@example.test', password: 'long enough 1' }); await s.dan.post('/login', { email: 'dan@example.test', password: 'long enough 1' });
   assert.ok(!(await has(''))); assert.equal((await s.may.get(s.place)).status, 404); await s.dan.post(`${s.place}/renew`); assert.ok(await has(''));
   for (let i = 0; i < 4; i++) assert.equal((await s.dan.post('/listings/new', PLACE)).status, 303); assert.match((await s.dan.post('/listings/new', PLACE)).text, /up to 5/);
-  for (const bad of [{ title: '' }, { address: '' }, { area: 'Moon' }, { bedrooms: '' }, { rent: 'lots' }, { available: 'soon' }]) assert.equal((await s.may.post('/listings/new', { ...PLACE, ...bad })).status, 400);
+  for (const bad of [{ title: '' }, { address: '' }, { area: '' }, { province: '' }, { province: 'QC' }, { bedrooms: '' }, { rent: 'lots' }, { available: 'soon' }]) assert.equal((await s.may.post('/listings/new', { ...PLACE, ...bad })).status, 400);
 });
 test('three reports hide a listing until the moderator decides', async () => {
   const s = await market({ moderator: 'mod@example.test' }), mod = await s.join('Mod'), at = await s.ask(s.may), who = [s.may, await s.join('Eve'), await s.join('Ann')], seen = async () => (await mod.get('/listings')).text.includes('Sunny');

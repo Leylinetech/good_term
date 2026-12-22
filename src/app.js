@@ -136,7 +136,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
         if (core.view(h.id, u.id).other) { db.run('UPDATE homes SET closed=1, rev=rev+1 WHERE id=?', h.id); db.run('DELETE FROM changes WHERE home_id=?', h.id); db.run('DELETE FROM lease_answers WHERE home_id=?', h.id); continue; }
         gone.push(...db.all('SELECT key FROM files WHERE home_id=?', h.id).map((f) => f.key));
         for (const t of ['events', 'praise']) db.run(`DELETE FROM ${t} WHERE item_id IN (SELECT id FROM items WHERE home_id=?)`, h.id);
-        for (const t of ['files', 'items', 'messages', 'rents', 'changes', 'invites', 'lease_answers', 'commitments', 'home_promises', 'members']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id);
+        for (const t of ['files', 'items', 'messages', 'rents', 'changes', 'invites', 'lease_answers', 'commitments', 'home_promises', 'home_places', 'members']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id);
         db.run('DELETE FROM homes WHERE id=?', h.id);
       }
       for (const t of ['sessions', 'resets', 'shares']) db.run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
@@ -190,7 +190,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.get('/listings/:id', (c) => {
     const l = listings.view(num(c, 'id'), me(c), isModerator(c)); if (!l) return missing(c);
-    return show(c, l.title, pages.listing(l, { today: core.today(), record: core.record(me(c), 'renter'), moderator: isModerator(c), profile: profiles.card(l.user_id, 'landlord'), hasProfile: Boolean(profiles.get(me(c), l.mine ? 'landlord' : 'renter')) }), { role: l.mine ? 'landlord' : 'renter' });
+    return show(c, l.title, pages.listing(l, { today: l.today, record: core.record(me(c), 'renter'), moderator: isModerator(c), profile: profiles.card(l.user_id, 'landlord'), hasProfile: Boolean(profiles.get(me(c), l.mine ? 'landlord' : 'renter')) }), { role: l.mine ? 'landlord' : 'renter' });
   });
   app.get('/listings/:id/edit', (c) => { const l = listings.view(num(c, 'id'), me(c)); return l?.mine ? show(c, 'Edit your listing', pages.form({ l, id: l.id, today: core.today() }), { role: 'landlord' }) : missing(c); });
   app.post('/listings/:id/edit', async (c) => { listings.edit(num(c, 'id'), me(c), await form(c)); return back(c, `/listings/${num(c, 'id')}`, 'Saved.'); });
@@ -214,7 +214,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   function nudge(c, id, subject, line) { const e = listings.enquiry(id, me(c), false), to = db.get('SELECT name, email FROM users WHERE id=?', e.other.id); void mailer.send(to.email, `${subject}: ${e.listing.title}`, `Hi ${to.name},\n\n${views.first(c.get('user').name)} ${line}\n\n${appUrl}/enquiries/${id}\n`); }
   app.post('/listings/:id/ask', async (c) => { limit(`ask:${me(c)}`, 20, 864e5); const f = await form(c), id = listings.ask(num(c, 'id'), me(c), { ...f, slots: slots(f) }); nudge(c, id, 'Someone would like to see your place', 'asked about it and suggested times. Please answer within 3 days.'); return back(c, `/enquiries/${id}`, 'Sent.'); });
   app.get('/enquiries/:id/version', (c) => { const e = listings.enquiry(num(c, 'id'), me(c), false); return e ? c.json({ rev: e.rev }) : missing(c); });
-  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); if (e?.stage === 'joined' && e.fresh) return back(c, `/h/${e.home_id}`, WELCOME); return e ? show(c, e.listing.title, pages.enquiry(withPeople(e, me(c)), core.today()), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
+  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); if (e?.stage === 'joined' && e.fresh) return back(c, `/h/${e.home_id}`, WELCOME); return e ? show(c, e.listing.title, pages.enquiry(withPeople(e, me(c)), e.listing.today), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
   app.post('/enquiries/:id/messages', async (c) => {
     limit(`msg:${me(c)}`, 60, 6e5); const id = num(c, 'id'); listings.message(id, me(c), (await form(c)).body);
     if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `emsg:${id}:${me(c)}:${Math.floor(now() / 36e5)}`, now()).changes) nudge(c, id, 'New message', 'sent you a message.');
@@ -249,9 +249,9 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   };
   const ids = (c) => [c.get('v').home.id, c.get('user').id];
   home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
-  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.today(), change: core.change(id), leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${v.other && !v.home.closed ? profilePages.contact(v, profiles.details(v.other.user_id, v.other.role, true)) : ''}`); });
+  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: core.change(id), leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${v.other && !v.home.closed ? profilePages.contact(v, profiles.details(v.other.user_id, v.other.role, true)) : ''}`); });
   home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)) })));
-  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: core.change(id), today: core.today(), files: db.all('SELECT * FROM files WHERE home_id=? AND item_id IS NULL ORDER BY id DESC', id) })); });
+  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: core.change(id), today: core.dayAt(id), files: db.all('SELECT * FROM files WHERE home_id=? AND item_id IS NULL ORDER BY id DESC', id) })); });
   home.get('/record', (c) => { const v = c.get('v'), { me, other } = v, id = v.home.id;
     return frame(c, '/record', 'Record', views.html`${views.recordTab({ v, mine: core.record(me.user_id, me.role, id), theirs: other && core.record(other.user_id, other.role, id), all: core.record(me.user_id, me.role), shares: core.shares(me.user_id, me.role), origin: appUrl })}${profilePages.promises(v, profiles.promises(id, me), other ? profiles.promises(id, other) : [])}`); });
 
@@ -297,6 +297,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     if (other && db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `msg:${id}:${other.user_id}:${hour}`, now()).changes) tell(id, user, 'You have a new message', 'sent you a message.', '/messages');
     return c.redirect(`/h/${id}/messages#compose`, 303);
   });
+  home.post('/place', async (c) => { core.choosePlace(...ids(c), (await form(c)).province); return back(c, `/h/${ids(c)[0]}`, 'Saved. Dates and visit times now follow the rules there.'); });
   home.post('/lease', async (c) => { const [id, user] = ids(c), a = (await form(c)).answer; core.answerLease(id, user, a); if (a) tell(id, user, 'Lease check-in', core.lease(id, user).both ? 'answered, so you can now see each other\'s replies.' : 'answered the lease check-in. Neither of you sees the other\'s reply until you both have.', '/lease'); return c.redirect(`/h/${id}/lease`, 303); });
   home.post('/lease/clear', (c) => { core.clearLease(...ids(c)); return c.redirect(`/h/${ids(c)[0]}/lease`, 303); });
   home.post('/rent/:period', async (c) => { const [id, user] = ids(c); core.setRent(id, user, c.req.param('period'), (await form(c)).day); tell(id, user, 'A rent date to check', 'entered the day rent was paid. Please check that you agree.', '/lease'); return back(c, `/h/${id}/lease`, 'Saved. It counts once they agree.'); });
