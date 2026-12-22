@@ -51,18 +51,30 @@ The rules are in `src/core.js`, with tests in `test/core.test.js`.
 
 Keep keys in your host's secret settings, not in these files.
 
-## Going live
+## Putting it online (Cloudflare, free plan)
 
-Every change to `main` is tested, then put online at Fly.io in Toronto by `.github/workflows/deploy.yml`. It needs two repository secrets (**Settings → Secrets and variables → Actions → New repository secret**):
+This uses the same kind of setup as ManaLedger: one Cloudflare Worker with its own database, redeployed whenever `main` changes on GitHub. Settings are in `wrangler.toml`.
 
-| Secret | What it is |
-|---|---|
-| `FLY_API_TOKEN` | An organization token from your [Fly.io dashboard](https://fly.io/dashboard), under **Tokens** |
-| `SIGNUP_CODE` | A code you make up: 8 to 64 letters, numbers or dashes. New people need it, or an invitation from someone already in |
+One-time setup at https://dash.cloudflare.com:
 
-Add a payment card to Fly.io first. Without one, its trial stops the app every few minutes.
+1. Open **Workers & Pages → Create application**, choose to import a Git repository, and pick `good_term`.
+2. Name it exactly `good-terms`. Use branch `main`, leave the build command empty, and set the deploy command to `npx wrangler deploy`. Then deploy.
+3. Open the Worker → **Settings → Variables and Secrets → Add**: type **Secret**, name `SIGNUP_CODE`, value a code you make up. Save and deploy.
+4. Open the Worker's address with `/healthz` on the end. It should say `ok`.
 
-Run only one copy, because the database is a single file. `npm run backup -- some-folder` copies everything safely while the app runs. Schedule it, and keep the copies somewhere else.
+There is no database to create: it comes with the Worker. Without `SIGNUP_CODE`, nobody can sign up. New people need the code, or an invitation from someone already in.
+
+To try that version on your computer (sign-up code `try-it-out`):
+
+```bash
+npm run cloudflare
+```
+
+**While testing:** use made-up details. Data is kept in or near eastern North America, not necessarily in Canada, and there are no separate backups yet. If signing in fails with "exceeded resource limits", the free plan's processing limit is too small for secure password checks.
+
+## Moving to an ordinary server later
+
+The app itself doesn't depend on Cloudflare. `src/worker.js` and `src/cloud.js` are the only Cloudflare parts, and `src/server.js`, `src/db.js` and `src/disk.js` do the same job on any server. `Dockerfile` works with most hosts, and `fly.toml` is a starting point for Fly.io in Toronto. Run only one copy, because the database is a single file. `npm run backup -- some-folder` copies everything safely while the app runs.
 
 **Before real people use it:** have an Ontario lawyer review the record and sharing features (privacy law and the Consumer Reporting Act), write a privacy policy and terms, set up email and backups, and get a security review.
 

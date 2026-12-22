@@ -1,19 +1,15 @@
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createApp } from '../src/app.js';
 import { addDays } from '../src/dates.js';
-import { openDb } from '../src/db.js';
+import { assets, openDb, openFiles } from './host.js';
 import { runJobs } from '../src/jobs.js';
 import { createMailer } from '../src/mail.js';
 
-const URL_ = 'https://goodterms.test', dirs = []; after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+const URL_ = 'https://goodterms.test';
 function setup(options) {
-  const dataDir = mkdtempSync(join(tmpdir(), 'gt-')); dirs.push(dataDir);
-  let t = Date.parse('2027-01-11T15:00:00Z'); const sent = [], db = openDb(':memory:'), mailer = { enabled: true, send: async (to, subject, body) => { sent.push({ to, subject, body }); return true; } };
-  const { app, core } = createApp({ db, mailer, dataDir, appUrl: URL_, production: true, now: () => t, ...options });
+  let t = Date.parse('2027-01-11T15:00:00Z'); const sent = [], db = openDb(), files = openFiles(), mailer = { enabled: true, send: async (to, subject, body) => { sent.push({ to, subject, body }); return true; } };
+  const { app, core } = createApp({ db, mailer, files, assets, appUrl: URL_, production: true, now: () => t, ...options });
   function person() {
     let jar = {};
     const go = async (method, path, form, headers = {}) => {
@@ -28,11 +24,11 @@ function setup(options) {
     const d = person(), m = person();
     await d.post('/signup', { name: 'Daniel', email: 'daniel@example.test', password: 'long enough 1' });
     const home = (await d.post('/homes/new', { role: 'landlord', label: 'Condo', rent: '2350', rent_day: '1', lease_end: '2027-04-30' })).to;
-    const invite = (await d.get(home)).text.match(/\/invite\/[\w-]+/)[0];
+    const alone = (await d.get(home)).text, invite = alone.match(/\/invite\/[\w-]+/)[0], rev = Number(alone.match(/data-rev="(\d+)"/)[1]);
     const r = await m.post('/signup', { name: 'Maya', email: 'maya@example.test', password: 'long enough 2', next: invite }); assert.equal(r.to, invite);
-    assert.equal((await m.post(invite)).to, home); return { d, m, home };
+    assert.equal((await m.post(invite)).to, home); assert.ok(JSON.parse((await d.get(`${home}/version`)).text).rev > rev, 'the page that was waiting refreshes'); return { d, m, home };
   }
-  return { app, core, db, sent, person, pair, dataDir, mailer, days: (n) => { t += n * 864e5; } };
+  return { app, core, db, sent, person, pair, files, mailer, days: (n) => { t += n * 864e5; } };
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
@@ -96,7 +92,8 @@ test('uploads are checked by content and served safely', async () => {
   const s = setup(), { m, d, home } = await s.pair(), send = (body, name, extra = {}) => { const f = new FormData(); f.set('file', new File([body], name, { type: 'image/png' })); for (const k in extra) f.set(k, extra[k]); return m.post(`${home}/files`, f); };
   assert.equal((await send('<script>alert(1)</script>', 'x.png')).status, 400); assert.equal((await send(PNG, '../../"evil".png')).status, 303);
   const r = await d.get(`${home}/files/1`); assert.equal(r.headers.get('content-type'), 'image/png'); assert.match(r.headers.get('content-security-policy'), /sandbox/); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
-  const big = Buffer.concat([PNG, Buffer.alloc(10.5 * 1024 * 1024)]); assert.ok([400, 413].includes((await send(big, 'big.png')).status)); assert.equal(readdirSync(join(s.dataDir, 'files')).length, 1);
+  const big = Buffer.concat([PNG, Buffer.alloc(10.5 * 1024 * 1024)]); assert.ok([400, 413].includes((await send(big, 'big.png')).status)); assert.equal(s.db.get('SELECT count(*) n FROM files').n, 1);
+  const large = Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024, 7)]); await s.files.put('large', large); assert.ok(large.equals(await s.files.get('large')), 'large files come back unchanged'); await s.files.del(['large']); assert.equal(await s.files.get('large'), null);
   const f = new FormData(); f.set('title', 'Mould'); f.set('room', 'Bathroom'); f.set('file', new File([PNG], 'a.png')); await m.post(`${home}/items`, f); assert.match((await d.get(home)).text, /files\/2/);
 });
 test('a share link hides private details and can be stopped', async () => {

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDb } from '../src/db.js';
+import { openDb } from './host.js';
 import { createCore, UserError } from '../src/core.js';
 import { addDays, localStamp, rentDue } from '../src/dates.js';
 
 const START = Date.parse('2027-01-11T15:00:00Z'); // Monday 10 am in Toronto
 function setup({ joined = true } = {}) {
   let t = START;
-  const db = openDb(':memory:'), core = createCore(db, () => t);
+  const db = openDb(), core = createCore(db, () => t);
   const user = (name) => Number(db.run('INSERT INTO users(email,name,created) VALUES(?,?,?)', `${name}@example.test`, name, t).lastInsertRowid);
   const maya = user('Maya'), daniel = user('Daniel'), eve = user('Eve');
   const details = { label: 'Condo', address: '', rent: '2,350', rent_day: 1, lease_end: '2027-04-30' };

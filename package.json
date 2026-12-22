@@ -12,10 +12,15 @@
     "dev": "node --watch --disable-warning=ExperimentalWarning src/server.js",
     "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/*.test.js",
     "seed": "node --disable-warning=ExperimentalWarning scripts/seed.js",
-    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js"
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "cloudflare": "wrangler dev --var SIGNUP_CODE:try-it-out"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "wrangler": "^4.177.0"
   }
 }

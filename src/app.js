@@ -2,25 +2,12 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { createAuth, createLimiter } from './auth.js';
 import { UserError, createCore, text, turnRole } from './core.js';
 import * as views from './views.js';
 
-const PUBLIC = new URL('../public/', import.meta.url).pathname;
-const TYPES = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', svg: 'image/svg+xml' };
 const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 300;
 
-function loadAssets() {
-  const map = new Map(), hash = createHash('sha256');
-  for (const f of readdirSync(PUBLIC, { recursive: true, withFileTypes: true }).filter((x) => x.isFile())) {
-    const path = join(f.parentPath, f.name), body = readFileSync(path); hash.update(body);
-    map.set(path.slice(PUBLIC.length), { body, type: TYPES[f.name.split('.').pop()] ?? 'application/octet-stream' });
-  }
-  return { map, version: hash.digest('hex').slice(0, 10) };
-}
 /** Trusts the file's own bytes, not its name or the type the browser claims. */
 function sniff(b) {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -31,9 +18,8 @@ function sniff(b) {
 }
 const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
 
-export function createApp({ db, mailer, dataDir, appUrl, production = false, ipHeader = '', signupCode = '', now = Date.now }) {
-  const core = createCore(db, now), auth = createAuth(db, now), limit = createLimiter(now), assets = loadAssets(), app = new Hono();
-  const fileDir = join(dataDir, 'files'); mkdirSync(fileDir, { recursive: true });
+export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', now = Date.now }) {
+  const core = createCore(db, now), auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
   const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
   /** While testing privately, new people need the code or a working invitation. */
   const needsCode = (next) => Boolean(signupCode) && !core.invite(/^\/invite\/([\w-]+)$/.exec(next ?? '')?.[1] ?? '');
@@ -51,7 +37,7 @@ export function createApp({ db, mailer, dataDir, appUrl, production = false, ipH
   app.get('/healthz', (c) => { db.get('SELECT 1'); return c.text('ok'); });
   app.get('/robots.txt', (c) => c.text('User-agent: *\nAllow: /$\nDisallow: /\n'));
   app.get('/assets/:path{.+}', (c) => {
-    const a = assets.map.get(c.req.param('path'));
+    const a = assets.get(c.req.param('path'));
     return a ? c.body(a.body, 200, { 'content-type': a.type, 'cache-control': production ? 'public, max-age=31536000, immutable' : 'no-cache' }) : c.notFound();
   });
   // Forms may only be sent from this site's own pages.
@@ -144,7 +130,7 @@ export function createApp({ db, mailer, dataDir, appUrl, production = false, ipH
       db.run("UPDATE users SET name='Former member', email=NULL, pass=NULL WHERE id=?", u.id);
       return gone;
     });
-    await Promise.all(keys.map((k) => rm(join(fileDir, k), { force: true })));
+    await files.del(keys);
     deleteCookie(c, COOKIE, cookie); return back(c, '/', 'Your account has been deleted.');
   });
 
@@ -157,7 +143,7 @@ export function createApp({ db, mailer, dataDir, appUrl, production = false, ipH
   });
   const frame = (c, tab, title, body) => {
     const v = c.get('v'), id = v.home.id, me = v.me.user_id, { rev } = core.view(id, me).home;
-    return show(c, title, views.homeFrame({ v, tab, unread: tab === '/messages' ? 0 : core.unread(id, me), waiting: core.waiting(id, me), invite: core.inviteFor(id), origin: appUrl }, body), { role: v.me.role, poll: v.other && { url: `/h/${id}/version`, rev } });
+    return show(c, title, views.homeFrame({ v, tab, unread: tab === '/messages' ? 0 : core.unread(id, me), waiting: core.waiting(id, me), invite: core.inviteFor(id), origin: appUrl }, body), { role: v.me.role, poll: { url: `/h/${id}/version`, rev } });
   };
   const ids = (c) => [c.get('v').home.id, c.get('user').id];
   home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
@@ -176,12 +162,13 @@ export function createApp({ db, mailer, dataDir, appUrl, production = false, ipH
     if (itemId && !db.get('SELECT 1 FROM items WHERE id=? AND home_id=?', itemId, id)) throw new UserError('That request is not available.');
     if (db.get('SELECT count(*) n FROM files WHERE home_id=?', id).n >= MAX_FILES) throw new UserError(`A home can hold up to ${MAX_FILES} files.`);
     const key = randomUUID(), name = text(file.name.split(/[/\\]/).pop().slice(-120), 120, 'a file name');
-    await writeFile(join(fileDir, key), body, { mode: 0o600 });
+    await files.put(key, body);
     db.run('INSERT INTO files(home_id,item_id,user_id,name,type,size,key,at) VALUES(?,?,?,?,?,?,?,?)', id, itemId || null, user, name, type, body.length, key, now()); core.touch(id);
   }
   home.get('/files/:file', async (c) => {
     const f = db.get('SELECT * FROM files WHERE id=? AND home_id=?', Number(c.req.param('file')), c.get('v').home.id); if (!f) return missing(c);
-    return c.body(await readFile(join(fileDir, f.key)), 200, { 'content-type': f.type, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
+    const body = await files.get(f.key); if (!body) return missing(c);
+    return c.body(body, 200, { 'content-type': f.type, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
       'content-disposition': `${f.type === 'application/pdf' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}` });
   });
   home.post('/files', async (c) => { const f = await form(c), item = Number(f.item) || null; await saveFile(c, f.file, item); return back(c, `/h/${ids(c)[0]}${item ? '' : '/lease'}`, 'Added.'); });
