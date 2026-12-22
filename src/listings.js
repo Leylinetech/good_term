@@ -1,6 +1,7 @@
 // Finding a place: listings, enquiries, viewings, and turning a match into a shared home.
 import { UserError, text } from './core.js';
 import { addDays, fmtSlot, isDay, localStamp } from './dates.js';
+import { SAMPLES } from './samples.js';
 
 const fail = (m) => { throw new UserError(m); };
 export const AREAS = ['Downtown', 'Midtown', 'East End', 'West End', 'East York', 'York', 'North York', 'Scarborough', 'Etobicoke', 'Mississauga', 'Brampton', 'Vaughan', 'Markham', 'Richmond Hill', 'Pickering and Ajax', 'Elsewhere in the GTA'];
@@ -17,7 +18,7 @@ const ACTIVE = "('reply','choose','viewing','offered')";
 export function createListings(core) {
   const { db, now, today } = core;
   const get = (id) => db.get('SELECT l.*, u.name AS owner FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?', id);
-  const parsed = (l) => ({ ...l, included: JSON.parse(l.included), photos: db.all('SELECT id FROM listing_photos WHERE listing_id=? ORDER BY id', l.id).map((p) => p.id) });
+  const parsed = (l) => ({ ...l, included: JSON.parse(l.included), sample: Boolean(db.get('SELECT 1 FROM listing_samples WHERE listing_id=?', l.id)), photos: db.all('SELECT id FROM listing_photos WHERE listing_id=? ORDER BY id', l.id).map((p) => p.id) });
   const visible = (l) => l.status === 'open' && !l.held && l.expires >= today();
   const owned = (id, userId) => { const l = get(id); return l?.user_id === userId ? l : fail('That listing is not available.'); };
   const live = (l) => (['open', 'offered'].includes(l.status) ? l : fail('This listing has ended.'));
@@ -32,10 +33,13 @@ export function createListings(core) {
       included: JSON.stringify(INCLUDED.filter((x) => [f.included ?? []].flat().includes(x))), details: text(f.details, 3000, 'the description', 0), show_record: f.show_record ? 1 : 0 };
   }
   const publish = (userId, f) => db.tx(() => {
-    const n = fields(f), keys = Object.keys(n);
-    if (db.get("SELECT count(*) n FROM listings WHERE user_id=? AND status IN ('open','offered')", userId).n >= MAX_OPEN) fail(`You can have up to ${MAX_OPEN} listings at once.`);
-    return Number(db.run(`INSERT INTO listings(user_id,expires,created,${keys}) VALUES(?,?,?,${keys.map(() => '?')})`, userId, addDays(today(), SHOWN_DAYS), now(), ...Object.values(n)).lastInsertRowid);
+    if (db.get("SELECT count(*) n FROM listings WHERE user_id=? AND status IN ('open','offered') AND id NOT IN (SELECT listing_id FROM listing_samples)", userId).n >= MAX_OPEN) fail(`You can have up to ${MAX_OPEN} listings at once.`);
+    return insert(userId, f);
   });
+  const insert = (userId, f) => {
+    const n = fields(f), keys = Object.keys(n);
+    return Number(db.run(`INSERT INTO listings(user_id,expires,created,${keys}) VALUES(?,?,?,${keys.map(() => '?')})`, userId, addDays(today(), SHOWN_DAYS), now(), ...Object.values(n)).lastInsertRowid);
+  };
   const edit = (id, userId, f) => { live(owned(id, userId)); const n = fields(f); db.run(`UPDATE listings SET ${Object.keys(n).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(n), id); };
   const renew = (id, userId) => { live(owned(id, userId)); db.run('UPDATE listings SET expires=? WHERE id=?', addDays(today(), SHOWN_DAYS), id); };
   const room = (id, userId) => { live(owned(id, userId)); return MAX_PHOTOS - db.get('SELECT count(*) n FROM listing_photos WHERE listing_id=?', id).n; };
@@ -170,15 +174,29 @@ export function createListings(core) {
     if (!keep) { db.run("UPDATE listings SET status='removed' WHERE id=?", id); endOthers(l, 'no longer has this listing. Good Terms removed it after a report, so please be careful'); }
   });
 
+  const wipe = (e) => { db.run('DELETE FROM enquiry_messages WHERE enquiry_id=?', e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
+  /** Deletes one listing and all that hangs on it. Returns its photo files. */
+  function erase(id) {
+    db.all('SELECT * FROM enquiries WHERE listing_id=?', id).forEach(wipe); const keys = db.all('SELECT key FROM listing_photos WHERE listing_id=?', id).map((p) => p.key);
+    for (const t of ['listing_photos', 'listing_reports', 'listing_samples']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, id);
+    db.run('DELETE FROM listings WHERE id=?', id); return keys;
+  }
+  // ---- Made-up places for testing ----
+  const sampleCount = () => db.get('SELECT count(*) n FROM listing_samples').n;
+  const addSamples = (userId) => db.tx(() => {
+    if (sampleCount()) fail('The sample listings are already there.');
+    for (const s of [...SAMPLES].reverse()) {
+      const id = insert(userId, { ...s, available: addDays(today(), s.days), address: 'Sample address, not a real place' });
+      db.run('INSERT INTO listing_samples VALUES(?)', id); for (const p of s.photos) db.run('INSERT INTO listing_photos(listing_id,key) VALUES(?,?)', id, `sample:${p}:${id}`);
+    }
+  });
+  const removeSamples = () => db.tx(() => db.all('SELECT listing_id id FROM listing_samples').flatMap(({ id }) => erase(id)));
+
   /** Removes everything a departing person listed or asked. Returns the photo files to delete. */
   const forget = (userId) => db.tx(() => {
-    const keys = [], wipe = (e) => { db.run('DELETE FROM enquiry_messages WHERE enquiry_id=?', e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
+    const keys = [];
     for (const e of db.all('SELECT * FROM enquiries WHERE renter_id=?', userId)) { if (e.stage === 'offered') reopen({ id: e.listing_id }); wipe(e); }
-    for (const l of db.all('SELECT * FROM listings WHERE user_id=?', userId)) {
-      db.all('SELECT * FROM enquiries WHERE listing_id=?', l.id).forEach(wipe); keys.push(...db.all('SELECT key FROM listing_photos WHERE listing_id=?', l.id).map((p) => p.key));
-      for (const t of ['listing_photos', 'listing_reports']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, l.id);
-      db.run('DELETE FROM listings WHERE id=?', l.id);
-    }
+    for (const l of db.all('SELECT id FROM listings WHERE user_id=?', userId)) keys.push(...erase(l.id));
     db.run('DELETE FROM listing_reports WHERE user_id=?', userId);
     return keys;
   });
@@ -186,5 +204,5 @@ export function createListings(core) {
   /** Enquiries whose date is today or has passed. */
   const dueNow = () => db.all(`SELECT e.*, l.title, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.due<=?`, today());
 
-  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, answers, dueNow };
+  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, answers, dueNow };
 }

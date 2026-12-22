@@ -95,3 +95,10 @@ test('leaving removes listings, photos and enquiries', async () => {
   assert.match((await s.may.get('/account/export')).text, /Hello there/); await s.dan.post('/account/delete', { password: 'long enough 1' });
   assert.equal((await s.may.get(at)).status, 404); assert.equal((await s.may.get('/listings/yours')).status, 200); assert.equal(await s.files.get(key), null); for (const t of ['listings', 'enquiries', 'enquiry_messages', 'listing_photos']) assert.equal(s.db.get(`SELECT count(*) n FROM ${t}`).n, 0, t);
 });
+test('sample listings are marked, work like real ones, and can all be removed', async () => {
+  const s = await market({ moderator: 'dan@example.test' }); assert.equal((await s.may.post('/samples/add')).status, 404); assert.equal((await s.may.post('/samples/remove')).status, 404);
+  assert.equal((await s.dan.post('/samples/add')).status, 303); assert.equal((await s.dan.post('/samples/add')).status, 400); assert.equal((await s.dan.post('/listings/new', PLACE)).status, 303, 'samples do not use up the limit');
+  const page = (await s.may.get('/listings?area=Scarborough')).text; assert.match(page, /Sample, not a real place/); const at = page.match(/\/listings\/\d+/)[0]; assert.match((await s.may.get(at)).text, /made-up sample/);
+  assert.match((await s.may.get(page.match(/\/listings\/photos\/\d+/)[0])).to, /^\/assets\/samples\/living\d\.jpg/); assert.equal((await s.may.post(`${at}/ask`, { message: 'Hello', ...s.times(2) })).status, 303);
+  await s.dan.post('/samples/remove'); assert.equal((await s.may.get(at)).status, 404); assert.match((await s.may.get('/listings')).text, /Sunny/); assert.equal(s.db.get('SELECT count(*) n FROM enquiries').n, 0); assert.equal(s.db.get('SELECT count(*) n FROM listings').n, 2);
+});

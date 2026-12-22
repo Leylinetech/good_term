@@ -111,7 +111,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/homes/new', (c) => show(c, 'Add a home', views.newHome()));
   app.post('/homes/new', async (c) => { const f = await form(c); return c.redirect(`/h/${core.createHome(c.get('user').id, f.role, f)}`, 303); });
 
-  app.get('/account', (c) => show(c, 'Your account', views.account(c.get('user'))));
+  app.get('/account', (c) => show(c, 'Your account', views.account(c.get('user'), isModerator(c))));
   app.post('/account/name', async (c) => { db.run('UPDATE users SET name=? WHERE id=?', text((await form(c)).name, 60, 'your name'), c.get('user').id); return back(c, '/account', 'Saved.'); });
   app.get('/account/export', (c) => {
     const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
@@ -134,7 +134,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
       db.run("UPDATE users SET name='Former member', email=NULL, pass=NULL WHERE id=?", u.id);
       return gone;
     });
-    await files.del(keys);
+    await files.del(keys.filter((k) => !k.startsWith('sample:')));
     deleteCookie(c, COOKIE, cookie); return back(c, '/', 'Your account has been deleted.');
   });
 
@@ -156,6 +156,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.get('/listings/photos/:photo', async (c) => {
     const p = listings.photo(num(c, 'photo')); if (!p || !listings.view(p.listing_id, me(c), isModerator(c))) return missing(c);
+    if (p.key.startsWith('sample:')) return c.redirect(`/assets/samples/${p.key.split(':')[1]}.jpg?v=${assets.version}`);
     const body = await files.get(p.key); return body ? c.body(body, 200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' }) : missing(c);
   });
   app.get('/listings/:id', (c) => {
@@ -165,7 +166,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/listings/:id/edit', (c) => { const l = listings.view(num(c, 'id'), me(c)); return l?.mine ? show(c, 'Edit your listing', pages.form({ l, id: l.id, today: core.today() }), { role: 'landlord' }) : missing(c); });
   app.post('/listings/:id/edit', async (c) => { listings.edit(num(c, 'id'), me(c), await form(c)); return back(c, `/listings/${num(c, 'id')}`, 'Saved.'); });
   app.post('/listings/:id/photos', async (c) => { const id = num(c, 'id'), list = await readPhotos(await form(c), listings.room(id, me(c))); if (!list.length) throw new UserError('Please choose a photo.'); await savePhotos(id, me(c), list); return back(c, `/listings/${id}`, 'Added.'); });
-  app.post('/listings/:id/photos/:photo/delete', async (c) => { await files.del([listings.removePhoto(num(c, 'id'), me(c), num(c, 'photo'))]); return back(c, `/listings/${num(c, 'id')}`, 'Removed.'); });
+  app.post('/listings/:id/photos/:photo/delete', async (c) => { await files.del([listings.removePhoto(num(c, 'id'), me(c), num(c, 'photo'))].filter((k) => !k.startsWith('sample:'))); return back(c, `/listings/${num(c, 'id')}`, 'Removed.'); });
   app.post('/listings/:id/renew', (c) => { listings.renew(num(c, 'id'), me(c)); return back(c, `/listings/${num(c, 'id')}`, 'It will show for 45 more days.'); });
   app.post('/listings/:id/close', (c) => { listings.close(num(c, 'id'), me(c)); return back(c, '/listings/yours', 'Taken down. Everyone who asked has been told.'); });
   app.post('/listings/:id/report', async (c) => {
@@ -187,7 +188,12 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     nudge(c, id, e.stage === 'offered' ? "You've been offered a place" : e.stage === 'joined' ? 'Your offer was accepted' : 'Update', 'replied. Open Good Terms to see what\'s next.');
     return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, 'Welcome home. Everything here is shared between the two of you.') : back(c, `/enquiries/${id}`, 'Updated.');
   });
-  app.get('/reports', (c) => (isModerator(c) ? show(c, 'Reported listings', pages.reports(listings.reports())) : missing(c)));
+  app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount())) : missing(c)));
+  app.post('/samples/:what{add|remove}', async (c) => {
+    if (!isModerator(c)) return missing(c); const add = c.req.param('what') === 'add';
+    if (add) listings.addSamples(me(c)); else await files.del(listings.removeSamples().filter((k) => !k.startsWith('sample:')));
+    return back(c, add ? '/listings' : '/reports', add ? 'Sample listings added.' : 'Sample listings removed.');
+  });
   app.post('/reports/:id/:answer{keep|remove}', (c) => { if (!isModerator(c)) return missing(c); listings.review(num(c, 'id'), c.req.param('answer') === 'keep'); return back(c, '/reports', 'Done.'); });
 
   // ---- One home. Every route below has already checked that the person belongs to it. ----

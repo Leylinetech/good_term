@@ -42,7 +42,7 @@ The rules are in `src/core.js`, with tests in `test/core.test.js`.
 
 Anyone with an account can list a place or browse. Addresses stay hidden until a viewing is booked, and photos lose their location data. The design, and what's planned for phone numbers and ID checks, is in `docs/rental-listings.md`.
 
-Set `MODERATOR_EMAIL` to your own account's email to review reported listings at `/reports`. Create that account first, because email addresses aren't verified yet.
+Set `MODERATOR_EMAIL` to your own account's email to review reported listings at `/reports`. Create that account first, because email addresses aren't verified yet. The same page can add and remove 12 made-up sample listings for testing.
 
 ## Settings
 

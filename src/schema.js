@@ -63,4 +63,5 @@ CREATE INDEX IF NOT EXISTS enquiries_renter ON enquiries(renter_id);
 CREATE TABLE IF NOT EXISTS enquiry_messages(
   id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL REFERENCES enquiries(id), user_id INTEGER NOT NULL REFERENCES users(id), step INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS enquiry_messages_enquiry ON enquiry_messages(enquiry_id, id);
+CREATE TABLE IF NOT EXISTS listing_samples(listing_id INTEGER PRIMARY KEY REFERENCES listings(id));
 `;
