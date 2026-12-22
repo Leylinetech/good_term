@@ -1,0 +1,190 @@
+// Finding a place: listings, enquiries, viewings, and turning a match into a shared home.
+import { UserError, text } from './core.js';
+import { addDays, fmtSlot, isDay, localStamp } from './dates.js';
+
+const fail = (m) => { throw new UserError(m); };
+export const AREAS = ['Downtown', 'Midtown', 'East End', 'West End', 'East York', 'York', 'North York', 'Scarborough', 'Etobicoke', 'Mississauga', 'Brampton', 'Vaughan', 'Markham', 'Richmond Hill', 'Pickering and Ajax', 'Elsewhere in the GTA'];
+export const KINDS = ['Apartment', 'Condo', 'House', 'Part of a house', 'Basement apartment', 'Townhouse'];
+export const INCLUDED = ['Heat', 'Water', 'Electricity', 'Internet', 'Air conditioning', 'Laundry in the home', 'Laundry in the building', 'Parking', 'Dishwasher', 'Balcony or yard', 'Step-free entrance'];
+export const REASONS = ['It looks like a scam', "It isn't available or doesn't exist", 'It shuts out or insults a group of people', 'Something else'];
+export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3;
+const MAX_OPEN = 5, SHOWN_DAYS = 45, HOLD_AT = 3;
+const TURN = { reply: 'landlord', choose: 'renter', offered: 'renter' };
+export const turnOf = (e) => TURN[e.stage] ?? null;
+export const isActive = (e) => e.stage in TURN || e.stage === 'viewing';
+const ACTIVE = "('reply','choose','viewing','offered')";
+
+export function createListings(core) {
+  const { db, now, today } = core;
+  const get = (id) => db.get('SELECT l.*, u.name AS owner FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?', id);
+  const parsed = (l) => ({ ...l, included: JSON.parse(l.included), photos: db.all('SELECT id FROM listing_photos WHERE listing_id=? ORDER BY id', l.id).map((p) => p.id) });
+  const visible = (l) => l.status === 'open' && !l.held && l.expires >= today();
+  const owned = (id, userId) => { const l = get(id); return l?.user_id === userId ? l : fail('That listing is not available.'); };
+  const live = (l) => (['open', 'offered'].includes(l.status) ? l : fail('This listing has ended.'));
+
+  function fields(f) {
+    const title = text(f.title, 60, 'a title'), { rent_cents } = core.homeFields({ label: title, rent: f.rent, rent_day: 1 }), beds = Number(f.bedrooms);
+    if (!KINDS.includes(f.kind)) fail('Please choose the kind of place.');
+    if (!AREAS.includes(f.area)) fail('Please choose the area.');
+    if (f.bedrooms === '' || !Number.isInteger(beds) || beds < 0 || beds > 5) fail('Please choose the number of bedrooms.');
+    if (!isDay(f.available) || f.available > addDays(today(), 365)) fail('Please choose when it is available, within the next year.');
+    return { title, kind: f.kind, area: f.area, near: text(f.near, 60, 'the nearby place', 0), address: text(f.address, 160, 'the address'), rent_cents, bedrooms: beds, available: f.available,
+      included: JSON.stringify(INCLUDED.filter((x) => [f.included ?? []].flat().includes(x))), details: text(f.details, 3000, 'the description', 0), show_record: f.show_record ? 1 : 0 };
+  }
+  const publish = (userId, f) => db.tx(() => {
+    const n = fields(f), keys = Object.keys(n);
+    if (db.get("SELECT count(*) n FROM listings WHERE user_id=? AND status IN ('open','offered')", userId).n >= MAX_OPEN) fail(`You can have up to ${MAX_OPEN} listings at once.`);
+    return Number(db.run(`INSERT INTO listings(user_id,expires,created,${keys}) VALUES(?,?,?,${keys.map(() => '?')})`, userId, addDays(today(), SHOWN_DAYS), now(), ...Object.values(n)).lastInsertRowid);
+  });
+  const edit = (id, userId, f) => { live(owned(id, userId)); const n = fields(f); db.run(`UPDATE listings SET ${Object.keys(n).map((k) => `${k}=?`)} WHERE id=?`, ...Object.values(n), id); };
+  const renew = (id, userId) => { live(owned(id, userId)); db.run('UPDATE listings SET expires=? WHERE id=?', addDays(today(), SHOWN_DAYS), id); };
+  const room = (id, userId) => { live(owned(id, userId)); return MAX_PHOTOS - db.get('SELECT count(*) n FROM listing_photos WHERE listing_id=?', id).n; };
+  const addPhoto = (id, userId, key) => { if (room(id, userId) < 1) fail(`A listing can have up to ${MAX_PHOTOS} photos.`); db.run('INSERT INTO listing_photos(listing_id,key) VALUES(?,?)', id, key); };
+  function removePhoto(id, userId, photo) {
+    owned(id, userId); const p = db.get('SELECT key FROM listing_photos WHERE id=? AND listing_id=?', photo, id) ?? fail('That photo is not available.');
+    db.run('DELETE FROM listing_photos WHERE id=?', photo); return p.key;
+  }
+
+  /** How often this landlord answered a first message by the date. Silence counts as a miss. */
+  function answers(userId) {
+    const rows = db.all('SELECT e.first_due, e.answered FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE l.user_id=? AND e.first_due IS NOT NULL AND (e.answered IS NOT NULL OR e.first_due<?)', userId, today());
+    return { kept: rows.filter((r) => r.answered && r.answered <= r.first_due).length, total: rows.length };
+  }
+  function recordOf(userId, role) { for (const h of core.homesOf(userId)) core.sweep(h.id); return core.record(userId, role); }
+
+  /** One listing as this person may see it, or null. The address is only there once a viewing is booked. */
+  function view(id, userId, moderator = false) {
+    const l = get(id); if (!l) return null;
+    const mine = l.user_id === userId, enquiry = db.get('SELECT * FROM enquiries WHERE listing_id=? AND renter_id=?', id, userId) ?? null;
+    if (!mine && !moderator && !(l.status !== 'removed' && enquiry) && !visible(l)) return null;
+    if (!mine && !['viewing', 'offered', 'joined'].includes(enquiry?.stage)) delete l.address;
+    return { ...parsed(l), mine, enquiry, visible: visible(l), record: l.show_record ? recordOf(l.user_id, 'landlord') : null, answers: l.show_record ? answers(l.user_id) : null };
+  }
+  function browse({ area = '', max = '', beds = '', page = 1 } = {}) {
+    const where = ["status='open' AND held=0 AND expires>=?"], a = [today()];
+    if (AREAS.includes(area)) { where.push('area=?'); a.push(area); }
+    if (Number(max) > 0) { where.push('rent_cents<=?'); a.push(Math.round(Number(max) * 100)); }
+    if (Number(beds) > 0) { where.push('bedrooms>=?'); a.push(Math.floor(Number(beds))); }
+    const p = Math.min(500, Math.max(1, Math.floor(Number(page)) || 1)), rows = db.all(`SELECT id FROM listings WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`, ...a, PAGE + 1, (p - 1) * PAGE);
+    return { page: p, more: rows.length > PAGE, list: rows.slice(0, PAGE).map((r) => { const l = parsed(get(r.id)); delete l.address; return l; }) };
+  }
+
+  // ---- Enquiries ----
+  const say = (e, userId, body, step = 0) => { db.run('INSERT INTO enquiry_messages(enquiry_id,user_id,step,body,at) VALUES(?,?,?,?,?)', e.id, userId, step, body, now()); db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', e.id); };
+  const go = (e, stage, more = {}) => {
+    const due = stage in TURN ? addDays(today(), stage === 'choose' ? 2 : REPLY) : null, n = { slots: e.slots, slot: null, offer: null, home_id: e.home_id, ...more };
+    db.run('UPDATE enquiries SET stage=?, due=?, seq=seq+1, slots=?, slot=?, offer=?, home_id=? WHERE id=?', stage, due, n.slots, n.slot, n.offer, n.home_id, e.id);
+  };
+  const answer = (id) => db.run('UPDATE enquiries SET answered=? WHERE id=? AND answered IS NULL', today(), id);
+  /** Tells everyone still waiting that the place is gone. */
+  const endOthers = (l, body, except = 0) => { for (const e of db.all(`SELECT * FROM enquiries WHERE listing_id=? AND id<>? AND stage IN ${ACTIVE}`, l.id, except)) { answer(e.id); go(e, 'gone'); say(e, l.user_id, body, 1); } };
+
+  const ask = (id, userId, f) => db.tx(() => {
+    const l = get(id); if (!l || !visible(l)) fail('This listing has ended.');
+    if (l.user_id === userId) fail('This is your own listing.');
+    if (db.get('SELECT 1 FROM enquiries WHERE listing_id=? AND renter_id=?', id, userId)) fail('You have already asked about this place.');
+    const due = addDays(today(), REPLY), slots = core.readSlots(f.slots ?? [], false), body = text(f.message, 1500, 'a short message', 2);
+    const e = { id: Number(db.run("INSERT INTO enquiries(listing_id,renter_id,stage,due,first_due,slots,share_record,created) VALUES(?,?,'reply',?,?,?,?,?)", id, userId, due, due, slots, f.share_record ? 1 : 0, now()).lastInsertRowid) };
+    say(e, userId, body); say(e, userId, 'suggested viewing times', 1);
+    return e.id;
+  });
+  const load = (id, userId) => {
+    const e = db.get('SELECT e.*, u.name AS renter FROM enquiries e JOIN users u ON u.id=e.renter_id WHERE e.id=?', id), l = e && get(e.listing_id);
+    if (!l || ![e.renter_id, l.user_id].includes(userId)) return null;
+    return { e, l, role: l.user_id === userId ? 'landlord' : 'renter' };
+  };
+  const pickSlot = (e, f) => { const s = JSON.parse(e.slots)[Number(f.slot)] ?? fail('Please pick one of the times.'); if (`${s.date}T${s.start}` <= localStamp(now())) fail('That time has passed. Please suggest others.'); return s; };
+  const book = (e, u, f) => { const s = pickSlot(e, f); go(e, 'viewing', { slot: JSON.stringify(s) }); say(e, u, `booked a viewing for ${fmtSlot(s)}`, 1); };
+  const suggest = (stage) => (e, u, f) => { go(e, stage, { slots: core.readSlots(f.slots ?? [], false) }); say(e, u, 'suggested other times', 1); };
+  const reopen = (l) => db.run("UPDATE listings SET status='open' WHERE id=? AND status='offered'", l.id);
+  const STEPS = {
+    accept: { role: 'landlord', at: ['reply'], run: book },
+    pick: { role: 'renter', at: ['choose'], run: book },
+    offer: { role: 'landlord', at: ['reply', 'viewing'], run: suggest('choose') },
+    others: { role: 'renter', at: ['choose', 'viewing'], run: suggest('reply') },
+    decline: { role: 'landlord', at: ['reply', 'choose', 'viewing'], run(e, u) { go(e, 'declined'); say(e, u, "said it won't work out this time", 1); } },
+    withdraw: { role: 'renter', at: ['reply', 'choose', 'viewing', 'offered'], run(e, u, f, l) {
+      if (!e.answered && today() <= e.first_due) db.run('UPDATE enquiries SET first_due=NULL WHERE id=?', e.id); // the landlord still had time
+      go(e, 'withdrawn'); say(e, u, 'is no longer looking at this place', 1); if (e.stage === 'offered') reopen(l); } },
+    rent: { role: 'landlord', at: ['viewing'], run(e, u, f, l) {
+      if (l.status === 'offered') fail('You have already offered this place to someone else. Take that offer back first.');
+      const { rent_cents, rent_day, lease_end } = core.homeFields({ ...f, label: l.title });
+      if (lease_end && lease_end <= today()) fail('Please choose a lease end date that is still ahead.');
+      go(e, 'offered', { slot: e.slot, offer: JSON.stringify({ rent_cents, rent_day, lease_end }) }); db.run("UPDATE listings SET status='offered' WHERE id=?", l.id); say(e, u, 'offered the place', 1); } },
+    retract: { role: 'landlord', at: ['offered'], run(e, u, f, l) { go(e, 'viewing', { slot: e.slot }); reopen(l); say(e, u, 'took the offer back', 1); } },
+    join: { role: 'renter', at: ['offered'], run(e, u, f, l) {
+      const o = JSON.parse(e.offer), home = core.createHome(l.user_id, 'landlord', { ...o, label: l.title, address: l.address, rent: o.rent_cents / 100 });
+      core.acceptInvite(core.inviteFor(home).token, u);
+      go(e, 'joined', { offer: e.offer, home_id: home }); say(e, u, 'accepted. You now share a home', 1);
+      db.run("UPDATE listings SET status='rented' WHERE id=?", l.id); endOthers(l, 'rented the place to someone else', e.id); } },
+  };
+  const act = (id, userId, step, f = {}) => db.tx(() => {
+    const { e, l, role } = load(id, userId) ?? fail('That conversation is not available.');
+    const s = Object.hasOwn(STEPS, step) ? STEPS[step] : fail('That step is not available.');
+    if (s.role !== role) fail(`Only the ${s.role} can do that.`);
+    if (Number(f.seq) !== e.seq || !s.at.includes(e.stage)) fail('This was updated since you opened it. Take a look at the latest version.');
+    const note = text(f.note, 1500, 'your message', 0); if (note) say(e, userId, note);
+    if (role === 'landlord') answer(e.id);
+    s.run(e, userId, f, l);
+    return enquiry(id, userId, false);
+  });
+  const message = (id, userId, body) => db.tx(() => {
+    const { e, role } = load(id, userId) ?? fail('That conversation is not available.');
+    if (!isActive(e)) fail('This conversation has ended.');
+    if (role === 'landlord') answer(id);
+    say(e, userId, text(body, 1500, 'your message'));
+  });
+  function enquiry(id, userId, read = true) {
+    const x = load(id, userId); if (!x) return null;
+    const { e, l, role } = x, messages = db.all('SELECT * FROM enquiry_messages WHERE enquiry_id=? ORDER BY id', id);
+    if (read && messages.length) db.run(`UPDATE enquiries SET ${role}_read=? WHERE id=?`, messages.at(-1).id, id);
+    if (role === 'renter' && !['viewing', 'offered', 'joined'].includes(e.stage)) delete l.address;
+    const other = role === 'renter' ? { id: l.user_id, name: l.owner } : { id: e.renter_id, name: e.renter };
+    return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages,
+      myTurn: turnOf(e) === role, overdue: !!e.due && e.due < today(), record: role === 'landlord' && e.share_record && isActive(e) ? recordOf(e.renter_id, 'renter') : null };
+  }
+
+  const WAITS = `(CASE WHEN l.user_id=? THEN e.stage='reply' ELSE e.stage IN ('choose','offered') END
+    OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END))`;
+  const waiting = (u) => db.get(`SELECT count(*) n FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE (l.user_id=? OR e.renter_id=?) AND ${WAITS}`, u, u, u, u, u).n;
+  /** Everything this person has listed or asked about. */
+  function yours(u) {
+    const rows = db.all(`SELECT e.*, l.title, l.user_id AS owner_id, r.name AS renter, o.name AS owner, ${WAITS} AS waits FROM enquiries e JOIN listings l ON l.id=e.listing_id JOIN users r ON r.id=e.renter_id JOIN users o ON o.id=l.user_id
+      WHERE l.user_id=? OR e.renter_id=? ORDER BY waits DESC, e.id DESC`, u, u, u, u, u);
+    return { asked: rows.filter((r) => r.renter_id === u), listed: db.all('SELECT id FROM listings WHERE user_id=? ORDER BY id DESC', u).map(({ id }) => { const l = parsed(get(id)); return { ...l, visible: visible(l), enquiries: rows.filter((r) => r.listing_id === id) }; }) };
+  }
+  const close = (id, userId) => db.tx(() => { const l = live(owned(id, userId)); db.run("UPDATE listings SET status='closed' WHERE id=?", id); endOthers(l, 'took the listing down'); });
+
+  // ---- Reports ----
+  const report = (id, userId, f) => db.tx(() => {
+    const l = view(id, userId); if (!l || l.mine) fail('That listing is not available.');
+    if (!REASONS.includes(f.reason)) fail('Please choose a reason.');
+    const added = db.run('INSERT OR IGNORE INTO listing_reports(listing_id,user_id,reason,note,at) VALUES(?,?,?,?,?)', id, userId, f.reason, text(f.note, 500, 'the details', 0), now()).changes;
+    if (db.get('SELECT count(*) n FROM listing_reports WHERE listing_id=? AND reviewed=0', id).n >= HOLD_AT) db.run('UPDATE listings SET held=1 WHERE id=?', id);
+    return Boolean(added);
+  });
+  const reports = () => db.all("SELECT DISTINCT listing_id id FROM listing_reports r JOIN listings l ON l.id=r.listing_id WHERE r.reviewed=0 AND l.status IN ('open','offered')").map(({ id }) => ({ ...parsed(get(id)), reports: db.all('SELECT * FROM listing_reports WHERE listing_id=? AND reviewed=0', id) }));
+  const review = (id, keep) => db.tx(() => {
+    const l = get(id) ?? fail('That listing is not available.');
+    db.run('UPDATE listing_reports SET reviewed=1 WHERE listing_id=?', id); db.run('UPDATE listings SET held=0 WHERE id=?', id);
+    if (!keep) { db.run("UPDATE listings SET status='removed' WHERE id=?", id); endOthers(l, 'no longer has this listing. Good Terms removed it after a report, so please be careful'); }
+  });
+
+  /** Removes everything a departing person listed or asked. Returns the photo files to delete. */
+  const forget = (userId) => db.tx(() => {
+    const keys = [], wipe = (e) => { db.run('DELETE FROM enquiry_messages WHERE enquiry_id=?', e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
+    for (const e of db.all('SELECT * FROM enquiries WHERE renter_id=?', userId)) { if (e.stage === 'offered') reopen({ id: e.listing_id }); wipe(e); }
+    for (const l of db.all('SELECT * FROM listings WHERE user_id=?', userId)) {
+      db.all('SELECT * FROM enquiries WHERE listing_id=?', l.id).forEach(wipe); keys.push(...db.all('SELECT key FROM listing_photos WHERE listing_id=?', l.id).map((p) => p.key));
+      for (const t of ['listing_photos', 'listing_reports']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, l.id);
+      db.run('DELETE FROM listings WHERE id=?', l.id);
+    }
+    db.run('DELETE FROM listing_reports WHERE user_id=?', userId);
+    return keys;
+  });
+  const photo = (id) => db.get('SELECT * FROM listing_photos WHERE id=?', id);
+  /** Enquiries whose date is today or has passed. */
+  const dueNow = () => db.all(`SELECT e.*, l.title, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.due<=?`, today());
+
+  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, answers, dueNow };
+}

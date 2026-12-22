@@ -1,6 +1,6 @@
 # Good Terms
 
-A shared home record for one renter and one landlord: repairs, visits, messages, lease check-ins, files, and a track record built from kept commitments.
+Find a place, then share a home record with your landlord or renter: listings, viewings, repairs, visits, messages, lease check-ins, files, and a track record built from kept commitments.
 
 ## Try it on your computer
 
@@ -38,6 +38,12 @@ To start with an empty app instead, skip `npm run seed`.
 
 The rules are in `src/core.js`, with tests in `test/core.test.js`.
 
+## Listings
+
+Anyone with an account can list a place or browse. Addresses stay hidden until a viewing is booked, and photos lose their location data. The design, and what's planned for phone numbers and ID checks, is in `docs/rental-listings.md`.
+
+Set `MODERATOR_EMAIL` to your own account's email to review reported listings at `/reports`. Create that account first, because email addresses aren't verified yet.
+
 ## Settings
 
 | Setting | What it is |
@@ -47,6 +53,7 @@ The rules are in `src/core.js`, with tests in `test/core.test.js`.
 | `PORT` | Default 3000 |
 | `MAIL_API_KEY`, `MAIL_FROM` | A [Resend](https://resend.com) key and sender address. Without them, emails print to the log and password reset is off |
 | `SIGNUP_CODE` | If set, new people need this code or a working invitation |
+| `MODERATOR_EMAIL` | The account that reviews reported listings |
 | `CLIENT_IP_HEADER` | The header your host uses for the visitor's address, such as `fly-client-ip`. Set it only if your host always overwrites that header |
 
 Keep keys in your host's secret settings, not in these files.

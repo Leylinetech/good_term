@@ -4,6 +4,9 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createAuth, createLimiter } from './auth.js';
 import { UserError, createCore, text, turnRole } from './core.js';
+import { cleanJpeg } from './jpeg.js';
+import * as pages from './listing-views.js';
+import { createListings } from './listings.js';
 import * as views from './views.js';
 
 const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 300;
@@ -18,8 +21,8 @@ function sniff(b) {
 }
 const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
 
-export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', now = Date.now }) {
-  const core = createCore(db, now), auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
+export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', moderator = '', now = Date.now }) {
+  const core = createCore(db, now), listings = createListings(core), auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
   const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
   /** While testing privately, new people need the code or a working invitation. */
   const needsCode = (next) => Boolean(signupCode) && !core.invite(/^\/invite\/([\w-]+)$/.exec(next ?? '')?.[1] ?? '');
@@ -53,7 +56,8 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
 
   function render(c, title, body, more = {}) {
     const flash = getCookie(c, 'flash'); if (flash) deleteCookie(c, 'flash', { path: '/' });
-    return views.page({ title, body, user: c.get('user'), flash, version: assets.version, ...more });
+    const user = c.get('user');
+    return views.page({ title, body, user, waiting: user ? listings.waiting(user.id) : 0, flash, version: assets.version, ...more });
   }
   const show = (c, title, body, more) => c.html(render(c, title, body, more));
   const back = (c, path, flash) => { if (flash) setCookie(c, 'flash', flash, { ...cookie, maxAge: 30 }); return c.redirect(path, 303); };
@@ -112,13 +116,13 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/account/export', (c) => {
     const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
     c.header('content-disposition', 'attachment; filename="good-terms-data.json"');
-    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'),
+    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
       activity: mine('SELECT * FROM events WHERE user_id=?'), rent_dates_entered: mine('SELECT * FROM rents WHERE by_id=?'), lease_answers: mine('SELECT * FROM lease_answers WHERE user_id=?'), files_added: mine('SELECT id, home_id, name, type, size, at FROM files WHERE user_id=?') });
   });
   app.post('/account/delete', async (c) => {
     const u = c.get('user'); limit(`in:${u.email.toLowerCase()}`, 10, 9e5); await auth.signIn({ email: u.email, password: (await form(c)).password });
     const keys = db.tx(() => {
-      const gone = [];
+      const gone = listings.forget(u.id);
       for (const h of core.homesOf(u.id)) {
         if (core.view(h.id, u.id).other) { db.run('UPDATE homes SET closed=1, rev=rev+1 WHERE id=?', h.id); db.run('DELETE FROM changes WHERE home_id=?', h.id); db.run('DELETE FROM lease_answers WHERE home_id=?', h.id); continue; }
         gone.push(...db.all('SELECT key FROM files WHERE home_id=?', h.id).map((f) => f.key));
@@ -133,6 +137,58 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     await files.del(keys);
     deleteCookie(c, COOKIE, cookie); return back(c, '/', 'Your account has been deleted.');
   });
+
+  // ---- Listings and enquiries ----
+  const num = (c, k) => { const n = Number(c.req.param(k)); return Number.isSafeInteger(n) ? n : -1; };
+  const me = (c) => c.get('user').id, isModerator = (c) => Boolean(moderator) && c.get('user').email.toLowerCase() === moderator.trim().toLowerCase();
+  async function readPhotos(f, most) {
+    const list = [f.photos ?? []].flat().filter((x) => x instanceof File && x.size);
+    if (list.length > most) throw new UserError(`You can add up to ${most} more photos.`);
+    return Promise.all(list.map(async (x) => cleanJpeg(Buffer.from(await x.arrayBuffer())) ?? (() => { throw new UserError('Please choose JPEG photos.'); })()));
+  }
+  const savePhotos = async (id, user, list) => { for (const p of list) { const key = randomUUID(); await files.put(key, p); listings.addPhoto(id, user, key); } };
+  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), listings.waiting(me(c)))); });
+  app.get('/listings/yours', (c) => show(c, 'Your listings and enquiries', pages.yours(listings.yours(me(c)), core.today(), listings.waiting(me(c)))));
+  app.get('/listings/new', (c) => show(c, 'List a place', pages.form({ today: core.today() }), { role: 'landlord' }));
+  app.post('/listings/new', async (c) => {
+    limit(`list:${me(c)}`, 10, 864e5); const f = await form(c), photos = await readPhotos(f, 8), id = listings.publish(me(c), f);
+    await savePhotos(id, me(c), photos); return back(c, `/listings/${id}`, 'Your listing is live.');
+  });
+  app.get('/listings/photos/:photo', async (c) => {
+    const p = listings.photo(num(c, 'photo')); if (!p || !listings.view(p.listing_id, me(c), isModerator(c))) return missing(c);
+    const body = await files.get(p.key); return body ? c.body(body, 200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' }) : missing(c);
+  });
+  app.get('/listings/:id', (c) => {
+    const l = listings.view(num(c, 'id'), me(c), isModerator(c)); if (!l) return missing(c);
+    return show(c, l.title, pages.listing(l, { today: core.today(), record: core.record(me(c), 'renter'), moderator: isModerator(c) }), { role: l.mine ? 'landlord' : 'renter' });
+  });
+  app.get('/listings/:id/edit', (c) => { const l = listings.view(num(c, 'id'), me(c)); return l?.mine ? show(c, 'Edit your listing', pages.form({ l, id: l.id, today: core.today() }), { role: 'landlord' }) : missing(c); });
+  app.post('/listings/:id/edit', async (c) => { listings.edit(num(c, 'id'), me(c), await form(c)); return back(c, `/listings/${num(c, 'id')}`, 'Saved.'); });
+  app.post('/listings/:id/photos', async (c) => { const id = num(c, 'id'), list = await readPhotos(await form(c), listings.room(id, me(c))); if (!list.length) throw new UserError('Please choose a photo.'); await savePhotos(id, me(c), list); return back(c, `/listings/${id}`, 'Added.'); });
+  app.post('/listings/:id/photos/:photo/delete', async (c) => { await files.del([listings.removePhoto(num(c, 'id'), me(c), num(c, 'photo'))]); return back(c, `/listings/${num(c, 'id')}`, 'Removed.'); });
+  app.post('/listings/:id/renew', (c) => { listings.renew(num(c, 'id'), me(c)); return back(c, `/listings/${num(c, 'id')}`, 'It will show for 45 more days.'); });
+  app.post('/listings/:id/close', (c) => { listings.close(num(c, 'id'), me(c)); return back(c, '/listings/yours', 'Taken down. Everyone who asked has been told.'); });
+  app.post('/listings/:id/report', async (c) => {
+    limit(`report:${me(c)}`, 10, 864e5); const id = num(c, 'id'), added = listings.report(id, me(c), await form(c));
+    if (added && moderator) void mailer.send(moderator, 'A listing was reported', `Please take a look:\n\n${appUrl}/reports\n`); return back(c, `/listings/${id}`, 'Thank you. We\'ll take a look.');
+  });
+  /** Tells the other person in an enquiry. */
+  function nudge(c, id, subject, line) { const e = listings.enquiry(id, me(c), false), to = db.get('SELECT name, email FROM users WHERE id=?', e.other.id); void mailer.send(to.email, `${subject}: ${e.listing.title}`, `Hi ${to.name},\n\n${views.first(c.get('user').name)} ${line}\n\n${appUrl}/enquiries/${id}\n`); }
+  app.post('/listings/:id/ask', async (c) => { limit(`ask:${me(c)}`, 20, 864e5); const f = await form(c), id = listings.ask(num(c, 'id'), me(c), { ...f, slots: slots(f) }); nudge(c, id, 'Someone would like to see your place', 'asked about it and suggested times. Please answer within 3 days.'); return back(c, `/enquiries/${id}`, 'Sent.'); });
+  app.get('/enquiries/:id/version', (c) => { const e = listings.enquiry(num(c, 'id'), me(c), false); return e ? c.json({ rev: e.rev }) : missing(c); });
+  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); return e ? show(c, e.listing.title, pages.enquiry(e, core.today()), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
+  app.post('/enquiries/:id/messages', async (c) => {
+    limit(`msg:${me(c)}`, 60, 6e5); const id = num(c, 'id'); listings.message(id, me(c), (await form(c)).body);
+    if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `emsg:${id}:${me(c)}:${Math.floor(now() / 36e5)}`, now()).changes) nudge(c, id, 'New message', 'sent you a message.');
+    return c.redirect(`/enquiries/${id}`, 303);
+  });
+  app.post('/enquiries/:id/:step', async (c) => {
+    const f = await form(c), id = num(c, 'id'), e = listings.act(id, me(c), c.req.param('step'), { ...f, slots: slots(f) });
+    nudge(c, id, e.stage === 'offered' ? "You've been offered a place" : e.stage === 'joined' ? 'Your offer was accepted' : 'Update', 'replied. Open Good Terms to see what\'s next.');
+    return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, 'Welcome home. Everything here is shared between the two of you.') : back(c, `/enquiries/${id}`, 'Updated.');
+  });
+  app.get('/reports', (c) => (isModerator(c) ? show(c, 'Reported listings', pages.reports(listings.reports())) : missing(c)));
+  app.post('/reports/:id/:answer{keep|remove}', (c) => { if (!isModerator(c)) return missing(c); listings.review(num(c, 'id'), c.req.param('answer') === 'keep'); return back(c, '/reports', 'Done.'); });
 
   // ---- One home. Every route below has already checked that the person belongs to it. ----
   const home = new Hono();

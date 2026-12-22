@@ -42,4 +42,25 @@ CREATE TABLE IF NOT EXISTS files(
 CREATE TABLE IF NOT EXISTS shares(
   id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL, hidden TEXT NOT NULL DEFAULT '[]', expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS mail_log(ref TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS listings(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, kind TEXT NOT NULL, area TEXT NOT NULL, near TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL, rent_cents INTEGER NOT NULL, bedrooms INTEGER NOT NULL, available TEXT NOT NULL, included TEXT NOT NULL DEFAULT '[]', details TEXT NOT NULL DEFAULT '',
+  show_record INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','offered','rented','closed','removed')),
+  held INTEGER NOT NULL DEFAULT 0, expires TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS listings_open ON listings(status, held, expires);
+CREATE INDEX IF NOT EXISTS listings_user ON listings(user_id);
+CREATE TABLE IF NOT EXISTS listing_photos(id INTEGER PRIMARY KEY AUTOINCREMENT, listing_id INTEGER NOT NULL REFERENCES listings(id), key TEXT NOT NULL UNIQUE);
+CREATE INDEX IF NOT EXISTS photos_listing ON listing_photos(listing_id);
+CREATE TABLE IF NOT EXISTS listing_reports(
+  listing_id INTEGER NOT NULL REFERENCES listings(id), user_id INTEGER NOT NULL REFERENCES users(id), reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  reviewed INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY(listing_id, user_id));
+CREATE TABLE IF NOT EXISTS enquiries(
+  id INTEGER PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id), renter_id INTEGER NOT NULL REFERENCES users(id),
+  stage TEXT NOT NULL CHECK(stage IN ('reply','choose','viewing','offered','joined','declined','withdrawn','gone')), due TEXT, seq INTEGER NOT NULL DEFAULT 1, rev INTEGER NOT NULL DEFAULT 1,
+  slots TEXT NOT NULL DEFAULT '[]', slot TEXT, offer TEXT, home_id INTEGER REFERENCES homes(id), share_record INTEGER NOT NULL DEFAULT 0,
+  first_due TEXT, answered TEXT, renter_read INTEGER NOT NULL DEFAULT 0, landlord_read INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, UNIQUE(listing_id, renter_id));
+CREATE INDEX IF NOT EXISTS enquiries_renter ON enquiries(renter_id);
+CREATE TABLE IF NOT EXISTS enquiry_messages(
+  id INTEGER PRIMARY KEY, enquiry_id INTEGER NOT NULL REFERENCES enquiries(id), user_id INTEGER NOT NULL REFERENCES users(id), step INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS enquiry_messages_enquiry ON enquiry_messages(enquiry_id, id);
 `;

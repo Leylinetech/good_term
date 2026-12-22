@@ -12,7 +12,7 @@ if (production && !/^https:\/\//.test(env.APP_URL ?? '')) { console.error('Set A
 const appUrl = (env.APP_URL ?? `http://localhost:${port}`).replace(/\/+$/, '');
 mkdirSync(dataDir, { recursive: true });
 const db = openDb(join(dataDir, 'good-terms.db')), mailer = createMailer({ key: env.MAIL_API_KEY, from: env.MAIL_FROM });
-const { app, core } = createApp({ db, mailer, files: diskFiles(join(dataDir, 'files')), assets: diskAssets(), appUrl, production, ipHeader: env.CLIENT_IP_HEADER, signupCode: env.SIGNUP_CODE });
+const { app, core } = createApp({ db, mailer, files: diskFiles(join(dataDir, 'files')), assets: diskAssets(), appUrl, production, ipHeader: env.CLIENT_IP_HEADER, signupCode: env.SIGNUP_CODE, moderator: env.MODERATOR_EMAIL });
 const server = serve({ fetch: app.fetch, port }, () => console.log(`Good Terms is running at ${appUrl}${mailer.enabled ? '' : ' (email not set up, so messages print here)'}`));
 const jobs = () => runJobs({ core, mailer, appUrl }).catch((e) => console.error('Reminders failed', e));
 jobs(); const timer = setInterval(jobs, 36e5);

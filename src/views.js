@@ -7,36 +7,36 @@ const escape = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)}
 const put = (v) => (v == null || v === false || v === true ? '' : v instanceof Markup ? v.s : Array.isArray(v) ? v.map(put).join('') : escape(v));
 export const html = (parts, ...vals) => new Markup(parts.reduce((out, p, i) => out + put(vals[i - 1]) + p));
 
-const money = (cents) => (cents / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD', minimumFractionDigits: cents % 100 ? 2 : 0 });
-const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+export const money = (cents) => (cents / 100).toLocaleString('en-CA', { style: 'currency', currency: 'CAD', minimumFractionDigits: cents % 100 ? 2 : 0 });
+export const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
 const roleName = { renter: 'renter', landlord: 'landlord' };
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const first = (name) => name.split(' ')[0];
+export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const first = (name) => name.split(' ')[0];
 
 const house = (x, wall, door) => html`<g transform="translate(${x} 0)"><path d="M0 150V62h180v88z" fill="${wall}"/><path d="M8 64 50 12l42 52z" fill="${wall}"/><path d="M50 12 92 64H78L50 28z" fill="#0003"/><path d="M0 62h180v7H0z" fill="#0003"/><path d="M14 70h70v80H14z" fill="#ffffff17"/><path d="M24 82h20v38H24zM54 82h20v38H54z" fill="#ffe9b8"/><path d="M24 100h20M54 100h20" stroke="#5a2114" stroke-width="3"/><circle cx="50" cy="46" r="9" fill="#ffe9b8"/><path d="M118 74h16v26h-16zM146 74h16v26h-16z" fill="#ffe9b8"/><path d="M106 108h66l-7-9h-52z" fill="#0004"/><path d="M124 112h30v38h-30z" fill="${door}"/><circle cx="148" cy="132" r="2.5" fill="#fff"/></g>`;
 const STREET = html`<svg class="street" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1440 150">${[['#8f3220', '#ffc83d'], ['#a03c28', '#14558f'], ['#7c2a1b', '#f3d9cc'], ['#963522', '#6a2c70'], ['#87301f', '#ffc83d'], ['#a03c28', '#f3d9cc'], ['#7c2a1b', '#14558f'], ['#8f3220', '#6a2c70']].map(([w, d], i) => house(i * 180, w, d))}</svg>`;
 
 /** The whole page. `role` tints the panel; `poll` makes the page watch for the other person's changes. */
-export function page({ title, body, user, role = '', flash, version = '', street = false, poll }) {
+export function page({ title, body, user, role = '', flash, version = '', street = false, poll, waiting = 0 }) {
   return html`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Good Terms</title>
 <link rel="stylesheet" href="/assets/style.css?v=${version}"><script src="/assets/app.js?v=${version}" defer></script></head>
 <body class="${role}"${poll ? html` data-poll="${poll.url}" data-rev="${poll.rev}"` : ''}>
-<header class="bar"><div class="wrap"><a class="brand" href="/">Good Terms</a>${user ? html`<nav aria-label="Account"><a href="/homes">Homes</a><a href="/account">${first(user.name)}</a></nav>` : html`<nav aria-label="Account"><a href="/login">Sign in</a></nav>`}</div></header>
+<header class="bar"><div class="wrap"><a class="brand" href="/">Good Terms</a>${user ? html`<nav aria-label="Account"><a href="/homes">Homes</a><a href="/listings">Listings${waiting ? ` (${waiting})` : ''}</a><a href="/account">${first(user.name)}</a></nav>` : html`<nav aria-label="Account"><a href="/login">Sign in</a></nav>`}</div></header>
 ${street && STREET}<main class="wrap${street ? ' under' : ''}">${flash && html`<p class="flash" role="status">${flash}</p>`}${body}</main></body></html>`.s;
 }
-const field = (label, input, hint) => html`<label>${label}${hint && html`<span class="small">${hint}</span>`}${input}</label>`;
-const post = (action, body, cls = '') => html`<form method="post" action="${action}" class="${cls}">${body}</form>`;
-const button = (action, label, cls = '', hidden = {}) => post(action, html`${Object.entries(hidden).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}<button class="${cls}">${label}</button>`, 'inline');
+export const field = (label, input, hint) => html`<label>${label}${hint && html`<span class="small">${hint}</span>`}${input}</label>`;
+export const post = (action, body, cls = '') => html`<form method="post" action="${action}" class="${cls}">${body}</form>`;
+export const button = (action, label, cls = '', hidden = {}, sure = '') => post(action, html`${Object.entries(hidden).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}<button class="${cls}"${sure && html` data-confirm="${sure}"`}>${label}</button>`, 'inline');
 
 // ---- Before signing in ----
-export const landing = () => html`<section class="panel hero"><h1>Look after the home together</h1><p>One shared place for a renter and a landlord. Sort out repairs, agree on dates, and build a track record from promises you both kept.</p>
+export const landing = () => html`<section class="panel hero"><h1>Look after the home together</h1><p>One shared place for a renter and a landlord. Find a place, sort out repairs, agree on dates, and build a track record from promises you both kept.</p>
 <div class="acts"><a class="btn go" href="/signup">Create an account</a><a class="btn" href="/login">Sign in</a></div></section>
 <section class="fair"><h2>How the track record stays fair</h2>${RULES}</section>`;
 const RULES = html`<ul class="rules"><li><h3>Actions count, opinions don't</h3><p>Your record shows what each person agreed to do, and whether it happened by the date.</p></li>
 <li><h3>Both people are measured</h3><p>Landlords on replies, repairs and visits. Renters on rent dates, replies and access.</p></li>
 <li><h3>Asking for help never hurts you</h3><p>Reporting a repair isn't scored. Agreeing on a new date before the old one passes isn't a miss.</p></li>
-<li><h3>Your record belongs to you</h3><p>Nobody can search for you. You choose what to share, and when to stop.</p></li></ul>`;
+<li><h3>Your record belongs to you</h3><p>Listings show places, not people, and nobody can search for you. You choose what to share, and when to stop.</p></li></ul>`;
 export const signUp = (next, askCode) => html`<section class="panel narrow"><h1>Create an account</h1>${post('/signup', html`<input type="hidden" name="next" value="${next}">
 ${field('Your name', html`<input name="name" autocomplete="name" required maxlength="60">`)}${field('Email', html`<input name="email" type="email" autocomplete="email" required maxlength="200">`)}
 ${field('Password', html`<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200">`, 'At least 10 characters')}
@@ -74,8 +74,9 @@ ${!other && !home.closed ? html`<div class="item turn"><h2>Invite your ${me.role
 
 const ORDER = ['reply', 'choose', 'booked', 'confirm', 'closed'];
 const steps = (it) => html`<div class="steps" role="img" aria-label="Step ${ORDER.indexOf(it.stage) + 1} of 5">${ORDER.map((_, n) => html`<i class="${n <= ORDER.indexOf(it.stage) ? 'on' : ''}"></i>`)}</div>`;
-const slotRows = (today) => [0, 1, 2].map((n) => html`<fieldset class="slot"><legend>${n ? `Time ${n + 1}, optional` : 'Time 1'}</legend><input type="date" name="date${n}" aria-label="Date" min="${today}" max="${addDays(today, 90)}"${n ? '' : html` required`}><input type="time" name="start${n}" aria-label="From" value="09:00" min="08:00" max="20:00"><input type="time" name="end${n}" aria-label="To" value="11:00" min="08:00" max="20:00"></fieldset>`);
-const noteField = (label = 'Add a note, optional') => field(label, html`<textarea name="note" rows="2" maxlength="1000"></textarea>`);
+const slotRow = (today, n) => html`<fieldset class="slot"><legend>${n ? `Time ${n + 1}, optional` : 'A time that works'}</legend><input type="date" name="date${n}" aria-label="Date" min="${today}" max="${addDays(today, 90)}"${n ? '' : html` required`}><input type="time" name="start${n}" aria-label="From" value="09:00" min="08:00" max="20:00"><input type="time" name="end${n}" aria-label="To" value="11:00" min="08:00" max="20:00"></fieldset>`;
+export const slotRows = (today) => html`${slotRow(today, 0)}<details><summary>Add more times</summary><div class="more">${slotRow(today, 1)}${slotRow(today, 2)}</div></details>`;
+export const noteField = (label = 'Add a note, optional') => field(label, html`<textarea name="note" rows="2" maxlength="1000"></textarea>`);
 
 function itemCard(it, v, today, ended) {
   const { me, other, home } = v, mine = turnRole(it) === me.role && !ended, open = isOpen(it) && !ended, who = other ? first(other.name) : `the ${me.role === 'renter' ? 'landlord' : 'renter'}`;
@@ -150,8 +151,8 @@ function rentRow(r, v, base, today) {
 
 // ---- The record ----
 const missLine = (c) => `${c.label}${c.days_late ? `, ${plural(c.days_late, 'day')} late` : ''}.`;
-const area = (a, extra) => html`<div class="cat"><div class="head"><b>${a.name}</b><span>${a.total ? `${a.kept} of ${a.total}` : 'Nothing yet'}</span></div><div class="dots" aria-hidden="true">${a.list.slice(-60).map((c) => html`<i class="${c.kept ? '' : 'no'}"></i>`)}</div>${a.list.filter((c) => !c.kept).map(extra)}</div>`;
-const praiseChips = (list) => !list.some((p) => p.n) ? html`<p>Nothing yet</p>` : html`<div class="chips">${list.filter((p) => p.n).map((p) => html`<span>${p.word} ${p.n}</span>`)}</div>`;
+export const area = (a, extra) => html`<div class="cat"><div class="head"><b>${a.name}</b><span>${a.total ? `${a.kept} of ${a.total}` : 'Nothing yet'}</span></div><div class="dots" aria-hidden="true">${a.list.slice(-60).map((c) => html`<i class="${c.kept ? '' : 'no'}"></i>`)}</div>${a.list.filter((c) => !c.kept).map(extra)}</div>`;
+export const praiseChips = (list) => !list.some((p) => p.n) ? html`<p>Nothing yet</p>` : html`<div class="chips">${list.filter((p) => p.n).map((p) => html`<span>${p.word} ${p.n}</span>`)}</div>`;
 export function recordTab({ v, mine, theirs, all, shares, origin }) {
   const { home, me, other } = v, base = `/h/${home.id}`, who = other && first(other.name), acc = `/share/${me.role}`;
   const own = (c) => html`<div class="note"><p>${missLine(c)}${c.excused ? html` <b>${who} said this was fine.</b>` : ''}${c.reason ? html` You said: ${c.reason}` : ''}</p><details><summary>${c.reason ? 'Edit your explanation' : 'Explain what happened'}</summary>${post(`${base}/record/${c.id}/reason`, html`<input name="reason" aria-label="What happened" maxlength="200" required value="${c.reason}"><button>Save</button>`, 'row')}</details></div>`;
@@ -171,4 +172,4 @@ ${s.hidden.length ? html`<p class="note"><b>Left out by ${s.name}:</b> ${s.hidde
 
 export const account = (user) => html`<section class="panel narrow"><h1>Your account</h1><p>${user.email}</p>${post('/account/name', html`${field('Your name', html`<input name="name" required maxlength="60" value="${user.name}">`)}<button>Save name</button>`)}
 <h2>Your data</h2><p><a class="btn" href="/account/export">Download my data</a></p>${button('/logout', 'Sign out')}
-<details><summary>Delete my account</summary>${post('/account/delete', html`<p>This removes your name, email, password and share links, and closes your homes. Shared history, such as repairs, messages and files, stays with the other person without your name.</p>${field('Your password', html`<input name="password" type="password" autocomplete="current-password" required>`)}<button class="danger">Delete my account</button>`)}</details></section>`;
+<details><summary>Delete my account</summary>${post('/account/delete', html`<p>This removes your name, email, password and share links, and closes your homes. It also deletes your listings and enquiries. Shared history, such as repairs, messages and files, stays with the other person without your name.</p>${field('Your password', html`<input name="password" type="password" autocomplete="current-password" required>`)}<button class="danger">Delete my account</button>`)}</details></section>`;

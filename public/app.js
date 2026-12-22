@@ -9,6 +9,22 @@ document.addEventListener('click', async (e) => {
     try { await navigator.clipboard.writeText(input.value); b.textContent = 'Copied'; } catch { input.select(); }
   }
 });
+// Shrinks photos before sending, and turns them into JPEGs.
+document.addEventListener('change', async (e) => {
+  const input = e.target; if (!input.matches?.('[data-shrink]') || !input.files.length) return;
+  const b = input.form.querySelector('button:not([type=button])'), label = b.textContent, most = Number(input.dataset.shrink), done = new DataTransfer();
+  b.disabled = true; b.textContent = 'Preparing photos';
+  try {
+    for (const f of [...input.files].slice(0, most)) {
+      const img = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); img.close();
+      done.items.add(new File([await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8))], 'photo.jpg', { type: 'image/jpeg' }));
+    }
+    input.files = done.files; input.setCustomValidity('');
+  } catch { input.value = ''; input.setCustomValidity("One of those photos couldn't be read. Please choose others."); input.reportValidity(); input.setCustomValidity(''); }
+  b.disabled = false; b.textContent = label;
+});
 let dirty = false;
 document.addEventListener('input', () => { dirty = true; });
 document.addEventListener('submit', (e) => {

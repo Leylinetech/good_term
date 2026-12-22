@@ -19,7 +19,7 @@ export class GoodTerms extends DurableObject {
       this.appUrl = appUrl; this.ctx.storage.kv.put('url', appUrl);
       const { env, db, files, mailer } = this;
       // With no code set, nobody can sign up. Better closed by mistake than open by mistake.
-      this.live = createApp({ db, files, mailer, appUrl, production: appUrl.startsWith('https:'), ipHeader: 'x-visitor', signupCode: env.SIGNUP_CODE || randomUUID(), assets: { version: env.VERSION?.id?.slice(0, 10) ?? 'dev', get: () => null } });
+      this.live = createApp({ db, files, mailer, appUrl, production: appUrl.startsWith('https:'), ipHeader: 'x-visitor', signupCode: env.SIGNUP_CODE || randomUUID(), moderator: env.MODERATOR_EMAIL, assets: { version: env.VERSION?.id?.slice(0, 10) ?? 'dev', get: () => null } });
     }
     return this.live;
   }

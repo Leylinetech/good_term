@@ -396,7 +396,7 @@ export function createCore(db, now = Date.now) {
       homes: new Set(areas.flatMap((a) => a.list.map((c) => c.home_id))).size, praise: r.praise };
   }
 
-  return { db, now, today, createHome, view, member, homesOf, newInvite, inviteFor, invite, acceptInvite, sweep, addItem, act, praise, items,
+  return { db, now, today, homeFields, readSlots, createHome, view, member, homesOf, newInvite, inviteFor, invite, acceptInvite, sweep, addItem, act, praise, items,
     claimVisit, answerCommitment, record, rentRows, setRent, agreeRent, lease, answerLease, clearLease, propose, change, answerChange,
     addMessage, messages, unread, waiting, leaseWaiting, share, shares, stopShare, shared, touch };
 }
