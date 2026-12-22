@@ -14,26 +14,23 @@ const roleName = { renter: 'renter', landlord: 'landlord' };
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const first = (name) => name.split(' ')[0];
 
-const house = (x, wall, door) => html`<g transform="translate(${x} 0)"><path d="M0 150V62h180v88z" fill="${wall}"/><path d="M8 64 50 12l42 52z" fill="${wall}"/><path d="M50 12 92 64H78L50 28z" fill="#0003"/><path d="M0 62h180v7H0z" fill="#0003"/><path d="M14 70h70v80H14z" fill="#ffffff17"/><path d="M24 82h20v38H24zM54 82h20v38H54z" fill="#ffe9b8"/><path d="M24 100h20M54 100h20" stroke="#5a2114" stroke-width="3"/><circle cx="50" cy="46" r="9" fill="#ffe9b8"/><path d="M118 74h16v26h-16zM146 74h16v26h-16z" fill="#ffe9b8"/><path d="M106 108h66l-7-9h-52z" fill="#0004"/><path d="M124 112h30v38h-30z" fill="${door}"/><circle cx="148" cy="132" r="2.5" fill="#fff"/></g>`;
-const STREET = html`<svg class="street" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1440 150">${[['#8f3220', '#ffc83d'], ['#a03c28', '#14558f'], ['#7c2a1b', '#f3d9cc'], ['#963522', '#6a2c70'], ['#87301f', '#ffc83d'], ['#a03c28', '#f3d9cc'], ['#7c2a1b', '#14558f'], ['#8f3220', '#6a2c70']].map(([w, d], i) => house(i * 180, w, d))}</svg>`;
+export const HOUSE = (x, wall, door) => html`<g transform="translate(${x} 0)"><path d="M0 150V62h180v88z" fill="${wall}"/><path d="M8 64 50 12l42 52z" fill="${wall}"/><path d="M50 12 92 64H78L50 28z" fill="#0003"/><path d="M0 62h180v7H0z" fill="#0003"/><path d="M14 70h70v80H14z" fill="#ffffff17"/><path d="M24 82h20v38H24zM54 82h20v38H54z" fill="#ffe9b8"/><path d="M24 100h20M54 100h20" stroke="#5a2114" stroke-width="3"/><circle cx="50" cy="46" r="9" fill="#ffe9b8"/><path d="M118 74h16v26h-16zM146 74h16v26h-16z" fill="#ffe9b8"/><path d="M106 108h66l-7-9h-52z" fill="#0004"/><path d="M124 112h30v38h-30z" fill="${door}"/><circle cx="148" cy="132" r="2.5" fill="#fff"/></g>`;
+const STREET = html`<svg class="street" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1440 150">${[['#8f3220', '#ffc83d'], ['#a03c28', '#14558f'], ['#7c2a1b', '#f3d9cc'], ['#963522', '#6a2c70'], ['#87301f', '#ffc83d'], ['#a03c28', '#f3d9cc'], ['#7c2a1b', '#14558f'], ['#8f3220', '#6a2c70']].map(([w, d], i) => HOUSE(i * 180, w, d))}</svg>`;
 
 /** The whole page. `role` tints the panel; `poll` makes the page watch for the other person's changes. */
-export function page({ title, body, user, role = '', flash, version = '', street = false, poll, waiting = 0 }) {
+export function page({ title, body, user, role = '', flash, version = '', street = false, wide = false, about = '', poll, waiting = 0 }) {
   return html`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Good Terms</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Good Terms</title>${about && html`<meta name="description" content="${about}">`}
 <link rel="stylesheet" href="/assets/style.css?v=${version}"><script src="/assets/app.js?v=${version}" defer></script></head>
-<body class="${role}"${poll ? html` data-poll="${poll.url}" data-rev="${poll.rev}"` : ''}>
+<body class="${role}${wide ? ' wide' : ''}"${poll ? html` data-poll="${poll.url}" data-rev="${poll.rev}"` : ''}>
 <header class="bar"><div class="wrap"><a class="brand" href="/">Good Terms</a>${user ? html`<nav aria-label="Account"><a href="/homes">Homes</a><a href="/listings">Listings${waiting ? ` (${waiting})` : ''}</a><a href="/account">${first(user.name)}</a></nav>` : html`<nav aria-label="Account"><a href="/login">Sign in</a></nav>`}</div></header>
-${street && STREET}<main class="wrap${street ? ' under' : ''}">${flash && html`<p class="flash" role="status">${flash}</p>`}${body}</main></body></html>`.s;
+${street && STREET}<main class="${wide ? 'home' : `wrap${street ? ' under' : ''}`}">${flash && html`<p class="flash" role="status">${flash}</p>`}${body}</main></body></html>`.s;
 }
 export const field = (label, input, hint) => html`<label>${label}${hint && html`<span class="small">${hint}</span>`}${input}</label>`;
 export const post = (action, body, cls = '') => html`<form method="post" action="${action}" class="${cls}">${body}</form>`;
 export const button = (action, label, cls = '', hidden = {}, sure = '') => post(action, html`${Object.entries(hidden).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}<button class="${cls}"${sure && html` data-confirm="${sure}"`}>${label}</button>`, 'inline');
 
 // ---- Before signing in ----
-export const landing = () => html`<section class="panel hero"><h1>Look after the home together</h1><p>One shared place for a renter and a landlord. Find a place, sort out repairs, agree on dates, and build a track record from promises you both kept.</p>
-<div class="acts"><a class="btn go" href="/signup">Create an account</a><a class="btn" href="/login">Sign in</a></div></section>
-<section class="fair"><h2>How the track record stays fair</h2>${RULES}</section>`;
 const RULES = html`<ul class="rules"><li><h3>Actions count, opinions don't</h3><p>Your record shows what each person agreed to do, and whether it happened by the date.</p></li>
 <li><h3>Both people are measured</h3><p>Landlords on replies, repairs and visits. Renters on rent dates, replies and access.</p></li>
 <li><h3>Asking for help never hurts you</h3><p>Reporting a repair isn't scored. Agreeing on a new date before the old one passes isn't a miss.</p></li>

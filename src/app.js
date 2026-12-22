@@ -9,6 +9,7 @@ import * as pages from './listing-views.js';
 import { createListings } from './listings.js';
 import * as profilePages from './profile-views.js';
 import { createProfiles } from './profiles.js';
+import { homePage } from './home-page.js';
 import * as views from './views.js';
 
 const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 300;
@@ -81,7 +82,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.notFound(missing);
 
   // ---- Accounts ----
-  app.get('/', (c) => (c.get('user') ? c.redirect('/homes') : show(c, 'A shared home record', views.landing(), { street: true })));
+  app.get('/', (c) => (c.get('user') ? c.redirect('/homes') : show(c, 'Renting, shared fairly', homePage({ code: needsCode('') }), { wide: true, about: 'One shared place for a renter and a landlord in Canada. Find a home, sort out repairs, and get credit for the promises you keep.' })));
   app.get('/signup', (c) => { const next = localPath(c.req.query('next')); return show(c, 'Create an account', views.signUp(next, needsCode(next)), { street: true }); });
   app.get('/login', (c) => show(c, 'Sign in', views.signIn(localPath(c.req.query('next'))), { street: true }));
   app.post('/signup', async (c) => { limit(`up:${ip(c)}`, 20, 36e5); const f = await form(c);

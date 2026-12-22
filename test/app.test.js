@@ -96,3 +96,10 @@ test('email goes to the provider, and a failure never breaks the app', async () 
     assert.equal(await mail.send('c@d.test', 'Hi', 'Body'), true); assert.deepEqual(calls[0][1].to, ['c@d.test']); globalThis.fetch = async () => { throw new Error('down'); }; assert.equal(await mail.send('c@d.test', 'Hi', 'Body'), false);
   } finally { globalThis.fetch = real; }
 });
+test('the front page explains the app, and mentions the code only while one is needed', async () => {
+  const s = setup(), open = await s.person().get('/'), shut = await setup({ signupCode: 'maple-1234' }).person().get('/');
+  for (const r of [open, shut]) { assert.equal(r.status, 200); assert.match(r.text, /<h1>Rent on good terms<\/h1>/); assert.match(r.text, /name="description"/); for (const to of ['/signup', '/login', '#how']) assert.ok(r.text.includes(`href="${to}"`), to); assert.ok(r.text.includes('id="how"')); assert.ok(!/ style="/.test(r.text)); }
+  assert.ok(!open.text.includes('sign-up code')); assert.match(shut.text, /sign-up code/);
+  for (const name of ['Alberta', 'Ontario', 'Saskatchewan']) assert.ok(open.text.includes(`<li>${name}</li>`)); assert.ok(!open.text.includes('<li>Quebec</li>'));
+  const { d } = await s.pair(); assert.equal((await d.get('/')).to, '/homes');
+});
