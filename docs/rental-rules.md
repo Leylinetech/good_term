@@ -44,6 +44,18 @@ Deposit limits, lease forms, rent increase notice and limits, and what happens w
 
 Where nothing was found, the app tells people to check rather than guessing. These come from search summaries: the official pages couldn't be opened while this was built, so **a person should read them**. BC's guideline may have been updated in December 2026.
 
+## Matching people
+
+From search summaries in December 2026, not a full reading:
+
+- **Licensing.** Ontario's definition of a real estate trade is broad. It covers leases, and acts or advertising that help one along. Ontario and BC both tie licensing to acting for others, and pay or expected pay appears in what was found. Matching is free, takes no side and chooses nobody, but **a lawyer should confirm that this is enough in each province**. Nothing was found for the other provinces. Don't add a fee, paid placement or a share of rent before then.
+- **Human rights.** Ontario, BC, Nova Scotia and Saskatchewan have exceptions for some homes shared with the owner. Nova Scotia's applies only if the room isn't advertised. No clear answer was found for Alberta, Manitoba, New Brunswick, Newfoundland and Labrador or PEI, or for roommates choosing each other. So the app uses none of these exceptions: it never asks who someone is, and refuses wording that turns groups away.
+- **Privacy.** People opt in to each part, see what will be shown before they agree, and can stop at any time.
+- **Emails.** Canada's anti-spam law needs consent, who is sending, and an easy way to stop. Emails about places go only to people who ticked the box, and say how to stop. Before real use, add the sender's mailing address and a one-step way to stop that works without signing in.
+- **Sharing with the owner.** Rental rules may not cover it, so the roommate pages say to check.
+
+Sources: [Ontario's real estate Act](https://www.ontario.ca/laws/statute/02r30), [BC's real estate Act](https://www.bclaws.gov.bc.ca/civix/document/id/complete/statreg/04042_01), [Ontario's human rights code](https://www.ontario.ca/laws/statute/90h19), [BC, landlords](https://bchumanrights.ca/human-rights/rights-and-responsibilities/landlord/), [Nova Scotia's human rights Act](https://nslegislature.ca/sites/default/files/legc/statutes/human%20rights.pdf), [Saskatchewan's human rights code](https://saskatchewanhumanrights.ca/wp-content/uploads/2020/03/Code2018.pdf), [federal consent guidelines](https://www.priv.gc.ca/en/privacy-topics/business-privacy/collecting-personal-information/consent/gl_omc_201805/).
+
 ## Not open yet
 
 - **Quebec.** Its rules are recorded, but businesses serving Quebec generally need to offer French, and the app is only in English. Quebec also has its own privacy law.

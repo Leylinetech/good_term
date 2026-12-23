@@ -16,6 +16,8 @@ export const INCLUDED = ['Heat', 'Water', 'Electricity', 'Internet', 'Air condit
 export const RIGHTS = { own: 'I own this place', allowed: "The owner agreed that I can rent it out" };
 export const REASONS = ['It looks like a scam', "It isn't available or doesn't exist", 'It shuts out or insults a group of people', 'Something else'];
 export const MAX_PHOTOS = 8, PAGE = 20, REPLY = 3, SIGNING = 7, CLAIM = 7;
+/** Is this place in the city or area someone typed? */
+export const inArea = (l, area) => { const q = area.trim().toLowerCase(); return `${l.area} ${l.near}`.toLowerCase().includes(q) || (q === 'toronto' && l.province === DEFAULT && TORONTO.includes(l.area)); };
 const FAR = 50000, PINS = 300;
 const MAX_OPEN = 5, SHOWN_DAYS = 45, HOLD_AT = 3;
 const TURN = { reply: 'landlord', choose: 'renter', offered: 'renter' };
@@ -133,6 +135,11 @@ export function createListings(core) {
     const from = (p - 1) * PAGE, rows = here ? spots.slice(from, from + PAGE + 1) : db.all(`SELECT id FROM listings WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`, ...a, PAGE + 1, from);
     return { page: p, near: here, more: rows.length > PAGE, pins: spots.slice(0, PINS), list: rows.slice(0, PAGE).map((r) => { const l = parsed(get(r.id)); delete l.address; return { ...l, away: r.away ?? null }; }) };
   }
+
+  /** Places open now in one province, newest first, without their addresses. For matching. */
+  const safe = (l) => { const p = parsed(l); delete p.address; return p; };
+  const open = (province) => db.all("SELECT l.*, u.name AS owner FROM listings l JOIN users u ON u.id=l.user_id WHERE status='open' AND held=0 AND expires>=? AND COALESCE((SELECT province FROM listing_places WHERE listing_id=l.id),?)=? ORDER BY l.id DESC LIMIT 500", today(), DEFAULT, province).map(safe);
+  const openOne = (id) => { const l = get(id); return l && visible(l) ? safe(l) : null; };
 
   // ---- Enquiries ----
   const say = (e, userId, body, step = 0) => { db.run('INSERT INTO enquiry_messages(enquiry_id,user_id,step,body,at) VALUES(?,?,?,?,?)', e.id, userId, step, body, now()); db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', e.id); };
@@ -267,7 +274,7 @@ export function createListings(core) {
   /** Deletes one listing and all that hangs on it. Returns its photo files. */
   function erase(id) {
     db.all('SELECT * FROM enquiries WHERE listing_id=?', id).forEach(wipe); const keys = db.all('SELECT key FROM listing_photos WHERE listing_id=?', id).map((p) => p.key);
-    for (const t of ['listing_photos', 'listing_reports', 'listing_samples', 'listing_places', 'listing_rights', 'listing_spots']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, id);
+    for (const t of ['listing_photos', 'listing_reports', 'listing_samples', 'listing_places', 'listing_rights', 'listing_spots', 'listing_calls', 'listing_passes']) db.run(`DELETE FROM ${t} WHERE listing_id=?`, id);
     db.run('DELETE FROM listings WHERE id=?', id); return keys;
   }
   // ---- Made-up places for testing ----
@@ -293,5 +300,5 @@ export function createListings(core) {
   /** Enquiries whose date is today or has passed where the place is. */
   const dueNow = () => db.all(`SELECT e.*, l.title, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.due<=?`, localDay(now(), RULES.NL.zone)).map((e) => ({ ...e, today: dayOf(e), hour: Number(localStamp(now(), zoneOf(e.listing_id)).slice(11, 13)) })).filter((e) => e.due <= e.today);
 
-  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, explore, soFar, answerViewing, dueNow };
+  return { open, openOne, publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, explore, soFar, answerViewing, dueNow };
 }

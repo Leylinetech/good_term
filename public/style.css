@@ -67,3 +67,5 @@ dl{grid-template-columns:fit-content(38%) 1fr}dd{overflow-wrap:anywhere;min-widt
 .place{display:grid;gap:12px}.place .acts{align-items:center}[data-say]:empty,[data-nearsay]:empty,.choices:empty{display:none}
 .map summary{min-height:0;display:block}.map summary::before{content:none!important}.map details{color:#241612}.filters .acts{grid-column:1/-1}.filters>button{grid-column:auto}
 @media(max-width:480px){.filters>button{grid-column:1/-1}}
+.fit{display:grid;gap:8px;grid-template-rows:1fr}.fit form,.fit .note{align-self:start}.why{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:15px}.why li{padding-inline-start:24px;position:relative}.why li::before{content:"";position:absolute;inset-inline-start:3px;top:.3em;width:7px;height:11px;border:solid var(--who);border-width:0 2.5px 2.5px 0;rotate:42deg}.why .off{color:var(--mute)}.why .off::before{width:11px;height:0;top:.62em;border-width:0 0 2.5px;border-color:var(--mute);rotate:0deg}
+.habits{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:8px}

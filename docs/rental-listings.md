@@ -13,7 +13,7 @@
 - Whoever lists a place must say that they own it, or that the owner agreed they can rent it out. The answer and its date are kept, and renters see it with a note that nobody has checked it. Listings from before this was added ask their owner to confirm.
 - **Maps.** A landlord can put a place on the map by finding its address, standing there, or placing a pin. It is optional. Renters see a circle on the listing, prices on the browse map, and can sort by what is near them.
 - **Living score.** How many of 8 everyday places, such as groceries and transit, are about a 15-minute walk or less.
-- Listings show places, never renters. Nobody can search for a person.
+- Listings show places, never renters. Nobody can search for a person. Matching keeps to this too: see `docs/matching.md`.
 
 ## Safety
 - Location data is stripped from every photo.

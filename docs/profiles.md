@@ -9,7 +9,7 @@
 | Offer accepted | Legal name, phone, email, other adults on the lease, address for notices |
 | Both confirm it's rented | Emergency contact, urgent repairs contact, how to pay rent |
 
-If either steps back, or the home is closed, the details are hidden again. Someone may have written them down by then. Landlords never browse renters: they see the profile of someone who contacted them.
+If either steps back, or the home is closed, the details are hidden again. Someone may have written them down by then. Landlords never browse renters: they see the profile of someone who contacted them. An invitation from matching doesn't show them anyone's profile.
 
 ## Instead of stars
 - **Promises** from a short list. The first three in each list match what the shared home counts. A copy is kept when the home begins, so later edits don't change it.

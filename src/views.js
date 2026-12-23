@@ -36,7 +36,7 @@ export const button = (action, label, cls = '', hidden = {}, sure = '') => post(
 const RULES = html`<ul class="rules"><li><h3>Actions count, opinions don't</h3><p>Your record shows what each person agreed to do, and whether it happened by the date.</p></li>
 <li><h3>Both people are measured</h3><p>Landlords on replies, repairs and visits. Renters on rent dates, replies and access.</p></li>
 <li><h3>Asking for help never hurts you</h3><p>Reporting a repair isn't scored. Agreeing on a new date before the old one passes isn't a miss.</p></li>
-<li><h3>Your record belongs to you</h3><p>Listings show places, not people, and nobody can search for you. You choose what to share, and when to stop.</p></li></ul>`;
+<li><h3>Your record belongs to you</h3><p>Nobody can search for you. Roommate matching is your choice, and your name stays hidden until you both say yes.</p></li></ul>`;
 export const signUp = (next, askCode) => html`<section class="panel narrow"><h1>Create an account</h1>${post('/signup', html`<input type="hidden" name="next" value="${next}">
 ${field('Your name', html`<input name="name" autocomplete="name" required maxlength="60">`)}${field('Email', html`<input name="email" type="email" autocomplete="email" required maxlength="200">`)}
 ${field('Password', html`<input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="200">`, 'At least 10 characters')}

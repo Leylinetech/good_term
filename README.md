@@ -50,6 +50,8 @@ Good Terms follows the rental rules of the province a home is in: visit hours, n
 
 Several renters can share a home, on the lease or not. How that works is in `docs/renting-together.md`.
 
+Renters can find places and roommates that fit, and landlords can invite renters without seeing who they are. How that works is in `docs/matching.md`.
+
 ## Profiles
 
 Each person can have a renter profile and a landlord profile at `/profile`. Who sees what, and when, is in `docs/profiles.md`.

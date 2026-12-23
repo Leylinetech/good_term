@@ -26,7 +26,7 @@ const swap = { name: 'swap', setup(b) {
   b.onResolve({ filter: /^(node:test|\.\/host\.js)$/ }, (a) => ({ path: a.path, namespace: 'swap' }));
   b.onLoad({ filter: /.*/, namespace: 'swap' }, (a) => ({ contents: swaps[a.path], resolveDir: import.meta.dirname }));
 } };
-const entry = `import { DurableObject } from 'cloudflare:workers'; import { list } from 'node:test'; import { use } from './host.js'; import './core.test.js'; import './app.test.js'; import './listings.test.js'; import './profiles.test.js'; import './rules.test.js'; import './places.test.js'; import './together.test.js';
+const entry = `import { DurableObject } from 'cloudflare:workers'; import { list } from 'node:test'; import { use } from './host.js'; import './core.test.js'; import './app.test.js'; import './listings.test.js'; import './profiles.test.js'; import './rules.test.js'; import './places.test.js'; import './together.test.js'; import './matching.test.js';
 export class Box extends DurableObject { async fetch(r) { use(this.ctx.storage); try { await list[Number(new URL(r.url).pathname.slice(1))].fn(); return new Response('ok'); } catch (e) { return new Response(e.stack, { status: 500 }); } } }
 export default { fetch(r, env) { const p = new URL(r.url).pathname; return p === '/' ? Response.json(list.map((t) => t.name)) : env.BOX.get(env.BOX.idFromName(p)).fetch(r); } };`;
 

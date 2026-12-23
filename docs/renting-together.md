@@ -18,4 +18,4 @@ A home has one landlord and up to six renters. Each renter is either **on the le
 - **Moving out** takes that person out of the shared home and keeps their record. It is never a legal notice, and the page says what a real one could do in that province. The last person on the lease closes the home instead.
 - **Nobody can remove a person who is on the lease.** Renters can take out a roommate who isn't.
 
-Not built: applying for a listing as a group, finding a roommate, splitting rent, and separate leases in one home (each person adds their own home).
+Not built: applying for a listing as a group, splitting rent, and separate leases in one home (each person adds their own home).
