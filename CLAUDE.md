@@ -15,3 +15,4 @@
 - Never rate or describe an area by who lives there, crime, schools or places of worship.
 
 Run `npm test` before pushing. New test files also go in the list in `test/cloudflare.test.js`.
+- Move-in and move-out checks: nobody can change or remove someone else's words, notes stay once anyone has answered, and a check locks when everyone on the lease agrees. Never say it replaces a province's official report, and never have the app decide who pays for damage.

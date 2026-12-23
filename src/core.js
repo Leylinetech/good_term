@@ -469,13 +469,15 @@ export function createCore(db, now = Date.now) {
   /** Rent dates and the lease check-in waiting on this person. */
   const leaseWaiting = (homeId, userId) => { const me = peopleIn(homeId).find((p) => p.user_id === userId); if (!me?.lease) return 0; const l = lease(homeId, userId);
     return db.all('SELECT by_id FROM rents WHERE home_id=? AND agreed=0', homeId).filter((r) => roleIn(homeId, r.by_id) !== me.role).length + (l.waiting && !l.mine ? 1 : 0); };
+  /** Move-in and move-out checks that someone has answered and this person hasn't. */
+  const checkWaiting = (homeId, userId) => db.get('SELECT count(*) n FROM checks c WHERE home_id=? AND done IS NULL AND EXISTS(SELECT 1 FROM check_answers a WHERE a.home_id=c.home_id AND a.kind=c.kind AND a.seq=c.seq) AND NOT EXISTS(SELECT 1 FROM check_answers a WHERE a.home_id=c.home_id AND a.kind=c.kind AND a.seq=c.seq AND a.user_id=?)', homeId, userId).n;
   /** How many things are waiting on this person in a home. */
   function waiting(homeId, userId) {
     const { home, me, other } = view(homeId, userId);
     const c = change(homeId), vote = c?.missing.some((p) => p.user_id === userId) ? 1 : 0;
     if (home.closed) return 0; if (!other) return vote;
     return db.all('SELECT stage FROM items WHERE home_id=?', homeId).filter((i) => turnRole(i) === me.role).length
-      + leaseWaiting(homeId, userId)
+      + leaseWaiting(homeId, userId) + (me.lease ? checkWaiting(homeId, userId) : 0)
       + db.get("SELECT count(*) n FROM commitments WHERE home_id=? AND user_id=? AND status='claimed'", homeId, userId).n
       + vote;
   }

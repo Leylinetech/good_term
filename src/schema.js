@@ -87,4 +87,14 @@ CREATE TABLE IF NOT EXISTS opening_messages(id INTEGER PRIMARY KEY AUTOINCREMENT
 CREATE INDEX IF NOT EXISTS opening_messages_ask ON opening_messages(ask_id, id);
 CREATE TABLE IF NOT EXISTS opening_reports(ask_id INTEGER NOT NULL REFERENCES opening_asks(id), user_id INTEGER NOT NULL REFERENCES users(id), reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', reviewed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(ask_id, user_id));
 CREATE TABLE IF NOT EXISTS opening_blocks(user_id INTEGER PRIMARY KEY REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS checks(
+  home_id INTEGER NOT NULL REFERENCES homes(id), kind TEXT NOT NULL CHECK(kind IN ('in','out')), day TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 1, done INTEGER, at INTEGER NOT NULL, PRIMARY KEY(home_id, kind));
+CREATE TABLE IF NOT EXISTS check_entries(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, home_id INTEGER NOT NULL REFERENCES homes(id), kind TEXT NOT NULL, room TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('good','worn','bad')),
+  note TEXT NOT NULL DEFAULT '', user_id INTEGER NOT NULL REFERENCES users(id), at INTEGER NOT NULL, kept INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS check_entries_home ON check_entries(home_id, kind);
+CREATE TABLE IF NOT EXISTS check_photos(file_id INTEGER PRIMARY KEY REFERENCES files(id), entry_id INTEGER NOT NULL REFERENCES check_entries(id));
+CREATE INDEX IF NOT EXISTS check_photos_entry ON check_photos(entry_id);
+CREATE TABLE IF NOT EXISTS check_answers(
+  home_id INTEGER NOT NULL REFERENCES homes(id), kind TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), seq INTEGER NOT NULL, agree INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY(home_id, kind, user_id));
 `;

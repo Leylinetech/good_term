@@ -44,6 +44,20 @@ Deposit limits, lease forms, rent increase notice and limits, and what happens w
 
 Where nothing was found, the app tells people to check rather than guessing. These come from search summaries: the official pages couldn't be opened while this was built, so **a person should read them**. BC's guideline may have been updated in December 2026.
 
+## Move-in and move-out reports
+
+The app has its own check (see [move-in-check.md](move-in-check.md)). It never stands in for an official report, and says so.
+
+| Province | Is a written report needed? |
+|---|---|
+| Alberta | Yes, within a week before or after moving in and moving out, with set wording and signatures |
+| British Columbia | Yes, on form RTB-27. The landlord offers at least two times |
+| Prince Edward Island | Yes, on Form 5. The landlord offers at least two times. The move-in duty was found in the Act and in orders. The move-out duty still needs checking |
+| Manitoba | If either person asks for one |
+| New Brunswick, Newfoundland and Labrador, Nova Scotia | Recommended, with an official form |
+| Ontario | No rule found. The sources were guides, not the Act |
+| Saskatchewan | Not confirmed. Sources disagree, so the app says to ask the Office of Residential Tenancies |
+
 ## Not open yet
 
 - **Quebec.** Its rules are recorded, but businesses serving Quebec generally need to offer French, and the app is only in English. Quebec also has its own privacy law.

@@ -4,6 +4,7 @@ document.addEventListener('click', async (e) => {
   if (!b) return;
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) e.preventDefault();
   if (b.dataset.fill) { const t = document.getElementById(b.dataset.fill); t.value = b.dataset.text; t.focus(); }
+  if ('print' in b.dataset) print();
   if ('copy' in b.dataset) {
     const input = b.parentElement.querySelector('input');
     try { await navigator.clipboard.writeText(input.value); b.textContent = 'Copied'; } catch { input.select(); }
