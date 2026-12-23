@@ -6,7 +6,8 @@ import { fair } from './listings.js';
 import { plain } from './profiles.js';
 
 const fail = (m) => { throw new UserError(m); };
-export const SHOWN = 45;
+/** How long an opening can show, in days. Counted from the landlord's yes, so both have agreed to the length. */
+export const LENGTHS = { 7: '1 week', 14: '2 weeks', 30: '30 days', 60: '60 days', 90: '90 days' };
 export const PROBLEMS = ['They made me feel unsafe', 'It looks like a scam', 'They were unfair or insulting about a group of people', 'Something else'];
 /** The renter and landlord still have a deal on this place: an accepted offer, or a home the renter still lives in. */
 const DEAL = `l.held=0 AND l.status IN ('offered','rented') AND ((e.stage='offered' AND json_extract(e.offer,'$.agreed')=1) OR (e.stage='joined' AND EXISTS(SELECT 1 FROM homes h WHERE h.id=e.home_id AND h.closed=0
@@ -23,7 +24,7 @@ export function createOpenings(core) {
   const row = (id) => db.get(`${full} WHERE o.enquiry_id=?`, id);
   const live = (o) => Boolean(o?.deal && o.stage === 'open' && o.expires >= today());
   /** The opening anyone can see on a listing, without who the renter is. */
-  const on = (listing) => { const o = db.get(`${full} WHERE e.listing_id=? AND o.stage='open'`, listing); return live(o) ? { enquiry_id: o.enquiry_id, renter_id: o.renter_id, share_cents: o.share_cents, on_lease: o.on_lease, note: o.note } : null; };
+  const on = (listing) => { const o = db.get(`${full} WHERE e.listing_id=? AND o.stage='open'`, listing); return live(o) ? { enquiry_id: o.enquiry_id, renter_id: o.renter_id, share_cents: o.share_cents, on_lease: o.on_lease, note: o.note, expires: o.expires } : null; };
   const bump = (id) => db.run('UPDATE enquiries SET rev=rev+1 WHERE id=?', id);
   const blocked = (u) => { if (db.get('SELECT 1 FROM opening_blocks WHERE user_id=?', u)) fail("Roommate openings aren't available on your account after a report. Please contact whoever runs Good Terms."); };
   /** The deal as it stands, for one of the two people in it. */
@@ -35,13 +36,14 @@ export function createOpenings(core) {
     const share = Number(String(f.share ?? '').replace(/[$,\s]/g, '')), rent = JSON.parse(e.offer).rent_cents;
     if (!Number.isInteger(share) || share < 1) fail('Please enter their share in whole dollars, such as 900.'); if (share * 100 > rent) fail("Their share can't be more than the whole rent.");
     if (!['yes', 'no'].includes(f.on_lease)) fail('Please choose whether they would be on the lease.');
+    if (!Object.hasOwn(LENGTHS, f.days ?? '')) fail('Please choose how long to show it.');
     const note = fair(plain(f.note, 300, 'the note about living there')); shut(id);
-    db.run(`INSERT INTO openings(enquiry_id,stage,share_cents,on_lease,note,expires) VALUES(?,'asked',?,?,?,?) ON CONFLICT(enquiry_id) DO UPDATE SET stage='asked', share_cents=excluded.share_cents, on_lease=excluded.on_lease, note=excluded.note, expires=excluded.expires, seq=openings.seq+1`, id, share * 100, f.on_lease === 'yes' ? 1 : 0, note, addDays(today(), SHOWN));
+    db.run(`INSERT INTO openings(enquiry_id,stage,share_cents,on_lease,note,days) VALUES(?,'asked',?,?,?,?) ON CONFLICT(enquiry_id) DO UPDATE SET stage='asked', share_cents=excluded.share_cents, on_lease=excluded.on_lease, note=excluded.note, days=excluded.days, expires='', seq=openings.seq+1`, id, share * 100, f.on_lease === 'yes' ? 1 : 0, note, Number(f.days));
     bump(id); return e.owner_id;
   });
   const answer = (id, u, yes, seq) => db.tx(() => {
     const e = deal(id, u), o = row(id); if (e.owner_id !== u || o?.stage !== 'asked' || o.seq !== Number(seq)) fail('This was updated since you opened it. Take a look at the latest version.');
-    db.run('UPDATE openings SET stage=?, expires=? WHERE enquiry_id=?', yes ? 'open' : 'no', addDays(today(), SHOWN), id); bump(id); return e.renter_id;
+    db.run('UPDATE openings SET stage=?, expires=? WHERE enquiry_id=?', yes ? 'open' : 'no', yes ? addDays(today(), o.days) : '', id); bump(id); return e.renter_id;
   });
   const say = (a, u, body, step = 0) => { db.run('INSERT INTO opening_messages(ask_id,user_id,step,body,at) VALUES(?,?,?,?,?)', a, u, step, body, now()); db.run('UPDATE opening_asks SET rev=rev+1 WHERE id=?', a); };
   /** Takes the opening off the listing, and tells everyone still waiting. */
@@ -52,6 +54,9 @@ export function createOpenings(core) {
   }
   /** Either person can take it down at any time. */
   const close = (id, u) => db.tx(() => { const e = db.get('SELECT e.*, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.id=?', id); if (!e || ![e.renter_id, e.owner_id].includes(u)) fail('That is not available.'); shut(id); bump(id); return u === e.renter_id ? e.owner_id : e.renter_id; });
+
+  /** Closes openings whose agreed time is over. The renter simply keeps the whole place. Returns who to tell. */
+  const sweep = () => db.tx(() => db.all("SELECT o.enquiry_id, e.renter_id, l.title FROM openings o JOIN enquiries e ON e.id=o.enquiry_id JOIN listings l ON l.id=e.listing_id WHERE o.stage='open' AND o.expires<?", today()).map((o) => { shut(o.enquiry_id); bump(o.enquiry_id); return o; }));
 
   // ---- Asking about an opening. Only the renter and the person asking ever see this. ----
   const ask = (listing, u, f) => db.tx(() => {
@@ -85,7 +90,7 @@ export function createOpenings(core) {
   /** What one of the two people sees beside their agreement. The landlord never sees who asked. */
   function of(id, u) {
     const o = row(id), ok = Boolean(db.get(`SELECT 1 FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.id=? AND ${DEAL}`, id)); if (!o && !ok) return null;
-    return { ...(o ?? { stage: 'closed' }), ok, live: live(o), expired: o?.stage === 'open' && o.expires < today(), asks: o?.renter_id === u ? asks(id, u) : [] };
+    return { ...(o ?? { stage: 'closed' }), ok, live: live(o), ended: Boolean(o?.expires && o.expires < today() && ['open', 'closed'].includes(o.stage)), asks: o?.renter_id === u ? asks(id, u) : [] };
   }
   /** Openings this person asked about. */
   const asked = (u) => db.all(`SELECT a.*, l.title, ${FRESH('asker')} AS fresh FROM opening_asks a JOIN enquiries e ON e.id=a.enquiry_id JOIN listings l ON l.id=e.listing_id WHERE a.user_id=? ORDER BY fresh DESC, a.id DESC`, u, u);
@@ -112,5 +117,5 @@ export function createOpenings(core) {
   /** Clears an enquiry's opening before the enquiry itself is deleted. */
   const wipe = (id) => { db.all('SELECT id FROM opening_asks WHERE enquiry_id=?', id).forEach(drop); db.run('DELETE FROM openings WHERE enquiry_id=?', id); };
   const forget = (u) => { db.all('SELECT id FROM opening_asks WHERE user_id=?', u).forEach(drop); db.run('DELETE FROM opening_blocks WHERE user_id=?', u); };
-  return { on, propose, answer, shut, close, ask, reply, message, end, talk, of, asked, mine, forHome, toAnswer, waiting, report, reports, review, wipe, forget };
+  return { on, sweep, propose, answer, shut, close, ask, reply, message, end, talk, of, asked, mine, forHome, toAnswer, waiting, report, reports, review, wipe, forget };
 }

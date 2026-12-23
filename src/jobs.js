@@ -27,4 +27,8 @@ export async function runJobs({ core, mailer, appUrl, places }) {
         await mailer.send(to.email, `${late ? 'Still waiting for you' : 'Answer due today'}: ${e.title}`, `Hi ${to.name},\n\nSomeone is waiting to hear from you about "${e.title}".\n\n${appUrl}/enquiries/${e.id}\n`);
     }
   }
+  for (const o of listings.openings.sweep()) {
+    const to = db.get('SELECT name, email FROM users WHERE id=?', o.renter_id);
+    if (to.email) await mailer.send(to.email, `Your roommate opening has ended: ${o.title}`, `Hi ${to.name},\n\nThe time you agreed on is over, so the listing no longer shows it. You keep the whole place, and there's nothing you need to do. If you'd still like a roommate, you can ask to show it again.\n\n${appUrl}/enquiries/${o.enquiry_id}\n`);
+  }
 }

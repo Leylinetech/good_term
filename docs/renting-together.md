@@ -22,8 +22,8 @@ A home has one landlord and up to six renters. Each renter is either **on the le
 
 A listing can show that there's an opening for a roommate, once a renter and the landlord have a deal on the place.
 
-1. The renter accepts the landlord's offer. From then on, and while they live there, they can add an opening: the roommate's share, whether they'd be on the lease, and a short note.
-2. The landlord agrees or not. The listing shows the opening only after a yes. If the renter changes it, the landlord is asked again.
+1. The renter accepts the landlord's offer. From then on, and while they live there, they can add an opening: the roommate's share, whether they'd be on the lease, a short note, and how long to show it (1 week to 90 days). This is optional: the renter already has the whole place, and can go back to that at any time.
+2. The landlord agrees or not, to the length too. The listing shows the opening only after a yes, and the time counts from that day. If the renter changes it, the landlord is asked again.
 3. The listing appears while browsing, marked "Roommate wanted" with the share as its price. People can choose to see only these.
 4. Someone interested messages the renter. They see each other's first names. The renter says yes or no. A yes closes the opening and tells everyone still waiting.
 5. The renter adds the new person to the shared home in the usual way, so anyone joining the lease still needs everyone on it to agree.
@@ -31,7 +31,7 @@ A listing can show that there's an opening for a roommate, once a renter and the
 - **The landlord agrees to what the listing shows, not to who lives there.** They never see who asked. The page tells them this.
 - The renter's name isn't on the listing, and the address stays hidden, also from someone who said yes.
 - Notes can't hold contact details, and wording that turns groups of people away is refused. Human rights rules for shared homes differ by province, so the app uses the careful ones everywhere.
-- It comes down after 45 days, when either person closes it, or when the deal or the home ends.
+- It comes down when the agreed time is over, when either person closes it, or when the deal or the home ends. When the time is over, people still waiting are told and the renter keeps the whole place. To show it longer, both agree again.
 - People can report a conversation. The moderator can read it at `/reports` and stop someone from using openings.
 
 Not built: applying for a listing as a group, splitting rent, and separate leases in one home (each person adds their own home).
