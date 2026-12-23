@@ -16,7 +16,7 @@ ${user ? button(`/invite/${token}`, i.lease ? 'Join as a renter' : 'Join as a ro
 };
 
 /** Everyone in the home, who is still to come, and how to add or leave. */
-export function people({ v, invites, change, origin }) {
+export function people({ v, invites, change, origin, find }) {
   const { home, me, mates, other, people: all } = v, base = `/h/${home.id}`, renter = me.role === 'renter', renters = all.filter((p) => p.role === 'renter');
   if (home.closed || !renters.length) return '';
   const what = (p) => (p.role === 'landlord' ? 'Landlord' : p.lease ? (renters.length > 1 ? 'Renter, on the lease' : 'Renter') : 'Roommate, not on the lease');
@@ -28,6 +28,6 @@ ${!me.lease ? '' : adding ? html`<p class="note">You suggested adding ${change.d
 ${renter ? html`<fieldset><legend>Are they on the lease?</legend><label class="check"><input type="radio" name="on_lease" value="yes" required>Yes, they signed it or are about to</label><label class="check"><input type="radio" name="on_lease" value="no">No, they just live here</label></fieldset>
 <p class="small"><b>On the lease:</b> ${mates.some((p) => p.lease) || other ? 'everyone on it agrees first. ' : ''}They'll see rent dates and shared files, and share the record. ${together(home.province)}</p><p class="small"><b>Not on the lease:</b> they can report repairs, pick visit times and message, but won't see the rent or lease. ${other ? `${first(other.name)} will see that they joined. ` : ''}Some leases ask you to check with the landlord first, so read yours.</p>`
       : html`<input type="hidden" name="on_lease" value="yes"><p class="small">For someone on the same lease. The renters agree first. ${together(home.province)} The renters can add a roommate who isn't on the lease themselves.</p>`}
-<p class="small">This doesn't change the lease. If each person has their own lease, add a separate home for each one instead. ${renter ? 'Living with the owner and sharing their kitchen or bathroom? Different rules often apply.' : ''}</p><button class="go">${renter ? 'Add them' : 'Suggest adding them'}</button>`)}</details>`}
+${find ? html`<p class="small">Still looking for someone? <a href="/enquiries/${find}">Show an opening on the listing</a></p>` : ''}<p class="small">This doesn't change the lease. If each person has their own lease, add a separate home for each one instead. ${renter ? 'Living with the owner and sharing their kitchen or bathroom? Different rules often apply.' : ''}</p><button class="go">${renter ? 'Add them' : 'Suggest adding them'}</button>`)}</details>`}
 ${renter && stays ? html`<details><summary>I'm moving out</summary>${post(`${base}/leave`, html`${me.lease ? html`<p><b>This is not a notice to the landlord.</b> ${leaving(home.province)} Check with ${office(home.province)}.</p><p class="small">Some provinces have a faster way to end a lease for people facing violence at home. That office can tell you.</p>` : ''}<p>You'll stop seeing this home, its messages and files, so save anything you need first. ${me.lease ? 'Your own record stays with you. ' : ''}The others carry on here and will be told you've moved out.</p><button data-confirm="Leave this shared home?">Leave this shared home</button>`)}</details>` : ''}`;
 }

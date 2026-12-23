@@ -2,6 +2,7 @@
 import { UserError, text } from './core.js';
 import { addDays, fmtSlot, isDay, localDay, localStamp } from './dates.js';
 import { everyday, inCanada, metres, rough } from './geo.js';
+import { LIVE, PRICE, createOpenings } from './openings.js';
 import { DEFAULT, FAIR, RULES, rulesFor, shutsOut } from './rules.js';
 import { SAMPLES } from './samples.js';
 
@@ -28,7 +29,7 @@ export const isActive = (e) => e.stage in TURN || e.stage === 'viewing';
 const ACTIVE = "('reply','choose','viewing','offered')";
 
 export function createListings(core) {
-  const { db, now, today } = core;
+  const { db, now, today } = core, openings = createOpenings(core);
   const get = (id) => db.get('SELECT l.*, u.name AS owner FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?', id);
   const provinceOf = (id) => db.get('SELECT province FROM listing_places WHERE listing_id=?', id)?.province ?? DEFAULT;
   const zoneOf = (id) => rulesFor(provinceOf(id)).zone;
@@ -116,22 +117,22 @@ export function createListings(core) {
   function view(id, userId, moderator = false) {
     const l = get(id); if (!l) return null;
     const mine = l.user_id === userId, enquiry = db.get('SELECT * FROM enquiries WHERE listing_id=? AND renter_id=?', id, userId) ?? null;
-    if (!mine && !moderator && !(l.status !== 'removed' && enquiry) && !visible(l)) return null;
+    if (!mine && !moderator && !(l.status !== 'removed' && enquiry) && !visible(l) && !openings.on(id)) return null;
     if (!mine && !['viewing', 'offered', 'joined'].includes(enquiry?.stage)) delete l.address;
-    return { ...parsed(l), exact: l.address !== undefined ? pin(id) : null, mine, enquiry, visible: visible(l), record: l.show_record ? recordOf(l.user_id, 'landlord') : null, answers: l.show_record ? answers(l.user_id) : null };
+    return { ...parsed(l), opening: openings.on(id), asked: openings.mine(id, userId), exact: l.address !== undefined ? pin(id) : null, mine, enquiry, visible: visible(l), record: l.show_record ? recordOf(l.user_id, 'landlord') : null, answers: l.show_record ? answers(l.user_id) : null };
   }
-  function browse({ province = '', area = '', max = '', beds = '', page = 1, near = '' } = {}) {
-    const where = ["status='open' AND held=0 AND expires>=?"], a = [today()];
+  function browse({ province = '', area = '', max = '', beds = '', page = 1, near = '', roommate = '' } = {}) {
+    const shared = `listings.id IN (${LIVE})`, where = [roommate ? shared : `((status='open' AND held=0 AND expires>=?) OR ${shared})`], a = roommate ? [today()] : [today(), today()];
     if (Object.hasOwn(RULES, province)) { where.push('COALESCE((SELECT province FROM listing_places WHERE listing_id=listings.id),?)=?'); a.push(DEFAULT, province); }
     const q = String(area).trim().toLowerCase().slice(0, 60); if (q) { where.push(`(instr(lower(area || ' ' || near),?)>0${q === 'toronto' ? ` OR area IN (${TORONTO.map(() => '?')})` : ''})`); a.push(q, ...(q === 'toronto' ? TORONTO : [])); }
-    if (Number(max) > 0) { where.push('rent_cents<=?'); a.push(Math.round(Number(max) * 100)); }
+    if (Number(max) > 0) { where.push(`${PRICE}<=?`); a.push(Math.round(Number(max) * 100)); }
     if (Number(beds) > 0) { where.push('bedrooms>=?'); a.push(Math.floor(Number(beds))); }
     const p = Math.min(500, Math.max(1, Math.floor(Number(page)) || 1)), [lat, lng] = String(near).split(',').map(Number), here = near && inCanada({ lat, lng }) ? { lat, lng } : null;
     // Distances use the rough area too. The real spot would let someone narrow it down by asking from several places.
-    let spots = db.all(`SELECT listings.id, title, rent_cents, lat, lng, wide FROM listings JOIN listing_spots ON listing_id=listings.id WHERE ${where.join(' AND ')} ORDER BY listings.id DESC${here ? '' : ` LIMIT ${PINS}`}`, ...a).map(({ wide, ...s }) => ({ ...s, ...rough(s, wide) }));
+    let spots = db.all(`SELECT listings.id, title, ${PRICE} AS rent_cents, lat, lng, wide FROM listings JOIN listing_spots ON listing_id=listings.id WHERE ${where.join(' AND ')} ORDER BY listings.id DESC${here ? '' : ` LIMIT ${PINS}`}`, ...a).map(({ wide, ...s }) => ({ ...s, ...rough(s, wide) }));
     if (here) spots = spots.map((s) => ({ ...s, away: metres(here, s) })).filter((s) => s.away <= FAR).sort((x, y) => x.away - y.away);
     const from = (p - 1) * PAGE, rows = here ? spots.slice(from, from + PAGE + 1) : db.all(`SELECT id FROM listings WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`, ...a, PAGE + 1, from);
-    return { page: p, near: here, more: rows.length > PAGE, pins: spots.slice(0, PINS), list: rows.slice(0, PAGE).map((r) => { const l = parsed(get(r.id)); delete l.address; return { ...l, away: r.away ?? null }; }) };
+    return { page: p, near: here, more: rows.length > PAGE, pins: spots.slice(0, PINS), list: rows.slice(0, PAGE).map((r) => { const l = parsed(get(r.id)); delete l.address; return { ...l, opening: openings.on(l.id), away: r.away ?? null }; }) };
   }
 
   // ---- Enquiries ----
@@ -139,6 +140,7 @@ export function createListings(core) {
   const began = (e) => { const s = e.slot && JSON.parse(e.slot); return Boolean(s) && `${s.date}T${s.start}` <= localStamp(now(), zoneOf(e.listing_id)); };
   const go = (e, stage, more = {}) => {
     const due = stage in TURN ? addDays(dayOf(e), more.days ?? (stage === 'choose' ? 2 : REPLY)) : null, n = { slots: e.slots, slot: isActive({ stage }) || !began(e) ? null : e.slot, offer: null, home_id: e.home_id, ...more };
+    if (!['offered', 'joined'].includes(stage)) openings.shut(e.id); // they no longer have a deal to share
     db.run('UPDATE enquiries SET stage=?, due=?, seq=seq+1, slots=?, slot=?, offer=?, home_id=? WHERE id=?', stage, due, n.slots, n.slot, n.offer, n.home_id, e.id);
   };
   const answer = (e) => db.run('UPDATE enquiries SET answered=? WHERE id=? AND answered IS NULL', dayOf(e), e.id);
@@ -231,7 +233,7 @@ export function createListings(core) {
     if (read && messages.length) db.run(`UPDATE enquiries SET ${role}_read=? WHERE id=?`, messages.at(-1).id, id);
     if (role === 'renter' && !['viewing', 'offered', 'joined'].includes(e.stage)) delete l.address;
     const other = role === 'renter' ? { id: l.user_id, name: l.owner } : { id: e.renter_id, name: e.renter };
-    return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages, viewing: viewingOf(e, userId, other.id),
+    return { ...e, slots: JSON.parse(e.slots), slot: e.slot && JSON.parse(e.slot), offer: e.offer && JSON.parse(e.offer), listing: parsed(l), role, other, messages, viewing: viewingOf(e, userId, other.id), opening: openings.of(id, userId),
       signing: isSigning(e), myTurn: turnsOf(e).includes(role), fresh: messages.at(-1)?.id > e[`${role}_read`], overdue: !!e.due && e.due < dayOf(e), record: role === 'landlord' && e.share_record && isActive(e) ? recordOf(e.renter_id, 'renter') : null };
   }
 
@@ -263,7 +265,7 @@ export function createListings(core) {
     if (!keep) { db.run("UPDATE listings SET status='removed' WHERE id=?", id); endOthers(l, 'no longer has this listing. Good Terms removed it after a report, so please be careful'); }
   });
 
-  const wipe = (e) => { for (const t of ['enquiry_messages', 'enquiry_marks']) db.run(`DELETE FROM ${t} WHERE enquiry_id=?`, e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
+  const wipe = (e) => { openings.wipe(e.id); for (const t of ['enquiry_messages', 'enquiry_marks']) db.run(`DELETE FROM ${t} WHERE enquiry_id=?`, e.id); db.run('DELETE FROM enquiries WHERE id=?', e.id); };
   /** Deletes one listing and all that hangs on it. Returns its photo files. */
   function erase(id) {
     db.all('SELECT * FROM enquiries WHERE listing_id=?', id).forEach(wipe); const keys = db.all('SELECT key FROM listing_photos WHERE listing_id=?', id).map((p) => p.key);
@@ -283,7 +285,7 @@ export function createListings(core) {
 
   /** Removes everything a departing person listed or asked. Returns the photo files to delete. */
   const forget = (userId) => db.tx(() => {
-    const keys = [];
+    const keys = []; openings.forget(userId);
     for (const e of db.all('SELECT * FROM enquiries WHERE renter_id=?', userId)) { if (e.stage === 'offered') reopen({ id: e.listing_id }); wipe(e); }
     for (const l of db.all('SELECT id FROM listings WHERE user_id=?', userId)) keys.push(...erase(l.id));
     db.run('DELETE FROM listing_reports WHERE user_id=?', userId);
@@ -293,5 +295,5 @@ export function createListings(core) {
   /** Enquiries whose date is today or has passed where the place is. */
   const dueNow = () => db.all(`SELECT e.*, l.title, l.user_id AS owner_id FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE e.due<=?`, localDay(now(), RULES.NL.zone)).map((e) => ({ ...e, today: dayOf(e), hour: Number(localStamp(now(), zoneOf(e.listing_id)).slice(11, 13)) })).filter((e) => e.due <= e.today);
 
-  return { publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, explore, soFar, answerViewing, dueNow };
+  return { openings, provinceOf, publish, edit, renew, close, room, addPhoto, removePhoto, photo, view, browse, ask, act, message, enquiry, waiting, yours, report, reports, review, forget, sampleCount, addSamples, removeSamples, explore, soFar, answerViewing, dueNow };
 }

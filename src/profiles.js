@@ -27,7 +27,7 @@ export const QUESTIONS = {
 export const REPLIES = { yes: 'Yes', no: 'No', skip: 'Preferred not to say' };
 const isRole = (r) => Object.hasOwn(PROMISES, r);
 /** Words everyone can read must not carry a way around the privacy steps. */
-function open(v, max, what) {
+export function plain(v, max, what) {
   const s = text(v, max, what, 0);
   if (/\S@\S|https?:|www\.|(\d[\s().+-]*){7}/i.test(s)) fail(`Please leave phone numbers, emails and links out of ${what}. They are shared later, once you both agree.`);
   return s;
@@ -39,13 +39,13 @@ export function createProfiles(core, listings, { references = false } = {}) {
 
   function save(userId, role, f) {
     if (!isRole(role)) fail('Please choose renter or landlord.');
-    const picked = [f.promises ?? []].flat(), shown = { promises: PROMISES[role].map(([k]) => k).filter((k) => picked.includes(k)), so_far: f.so_far ? 1 : 0, about: (role === 'landlord' ? fair : String)(open(f.about, 300, 'the note about you')) }, hidden = {};
+    const picked = [f.promises ?? []].flat(), shown = { promises: PROMISES[role].map(([k]) => k).filter((k) => picked.includes(k)), so_far: f.so_far ? 1 : 0, about: (role === 'landlord' ? fair : String)(plain(f.about, 300, 'the note about you')) }, hidden = {};
     const whole = (v, min, max, what) => { if (!String(v ?? '').trim()) return null; const n = Number(String(v).replace(/[$,\s]/g, '')); return Number.isInteger(n) && n >= min && n <= max ? n : fail(`Please check ${what}.`); };
     const one = (v, list, what) => (!v ? null : list.includes(v) ? v : fail(`Please choose ${what} from the list.`));
     if (role === 'renter') {
       if (f.move_in && (!isDay(f.move_in) || f.move_in > addDays(today(), 730))) fail('Please check the move-in date.');
       Object.assign(shown, { move_in: f.move_in || null, stay: one(f.stay, STAY, 'how long'), budget: whole(f.budget, 1, 99999, 'your budget') });
-    } else Object.assign(shown, { homes: whole(f.homes, 1, 9999, 'how many homes you rent out'), since: whole(f.since, 1940, Number(today().slice(0, 4)), 'the year you started'), manages: one(f.manages, MANAGES, 'who looks after it'), choose: fair(open(f.choose, 300, 'how you choose')) });
+    } else Object.assign(shown, { homes: whole(f.homes, 1, 9999, 'how many homes you rent out'), since: whole(f.since, 1940, Number(today().slice(0, 4)), 'the year you started'), manages: one(f.manages, MANAGES, 'who looks after it'), choose: fair(plain(f.choose, 300, 'how you choose')) });
     for (const k of Object.keys({ ...PRIVATE[role].agreed, ...PRIVATE[role].home })) hidden[k] = text(f[k], LONG[k], 'that answer', 0);
     if (hidden.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(hidden.email)) fail('Please check the email address.');
     if (hidden.phone && (hidden.phone.match(/\d/g) ?? []).length < 7) fail('Please check the phone number.');

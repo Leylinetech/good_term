@@ -8,6 +8,7 @@ import { rulesFor } from './rules.js';
 import { createPlaces } from './places.js';
 import { cleanJpeg } from './jpeg.js';
 import * as pages from './listing-views.js';
+import * as openingPages from './opening-views.js';
 import { createListings } from './listings.js';
 import * as profilePages from './profile-views.js';
 import { createProfiles } from './profiles.js';
@@ -30,7 +31,7 @@ function sniff(b) {
 const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
 
 export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', moderator = '', references = false, now = Date.now, places = createPlaces() }) {
-  const core = createCore(db, now), listings = createListings(core), profiles = createProfiles(core, listings, { references }), auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
+  const core = createCore(db, now), listings = createListings(core), profiles = createProfiles(core, listings, { references }), { openings } = listings, auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
   const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
   /** While testing privately, new people need the code or a working invitation. */
   const needsCode = (next) => Boolean(signupCode) && !core.invite(/^\/invite\/([\w-]+)$/.exec(next ?? '')?.[1] ?? '');
@@ -62,12 +63,13 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.use(bodyLimit({ maxSize: MAX_FILE + 1024 * 1024, onError: (c) => c.html(render(c, 'Too large', views.problem('That file is too large', 'Files can be up to 10 MB.')), 413) }));
 
+  const waitingFor = (u) => listings.waiting(u) + openings.waiting(u);
   function render(c, title, body, more = {}) {
     const flash = getCookie(c, 'flash'); if (flash) deleteCookie(c, 'flash', { path: '/' });
     const user = c.get('user');
     // Only pages with a map may talk to the map service, and only to it.
     if (more.map) c.header('content-security-policy', MAP_RULES);
-    return views.page({ title, body, user, waiting: user ? listings.waiting(user.id) : 0, flash, version: assets.version, ...more });
+    return views.page({ title, body, user, waiting: user ? waitingFor(user.id) : 0, flash, version: assets.version, ...more });
   }
   const show = (c, title, body, more) => c.html(render(c, title, body, more));
   const back = (c, path, flash) => { if (flash) setCookie(c, 'flash', flash, { ...cookie, maxAge: 30 }); return c.redirect(path, 303); };
@@ -134,7 +136,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/account/export', (c) => {
     const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
     c.header('content-disposition', 'attachment; filename="good-terms-data.json"');
-    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), renting_together: mine('SELECT home_id, lease, joined, left_at FROM co_renters WHERE user_id=?'), people_invited: mine('SELECT home_id, name, lease FROM co_invites WHERE by_id=?'), changes_agreed: mine('SELECT change_id FROM change_votes WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), listing_locations: mine('SELECT listing_id, lat, lng FROM listing_spots WHERE listing_id IN (SELECT id FROM listings WHERE user_id=?)'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
+    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), roommate_openings: mine('SELECT o.stage, o.share_cents, o.on_lease, o.note, o.expires FROM openings o JOIN enquiries e ON e.id=o.enquiry_id WHERE e.renter_id=?'), roommate_messages_sent: mine('SELECT ask_id, body, at FROM opening_messages WHERE step=0 AND user_id=?'), renting_together: mine('SELECT home_id, lease, joined, left_at FROM co_renters WHERE user_id=?'), people_invited: mine('SELECT home_id, name, lease FROM co_invites WHERE by_id=?'), changes_agreed: mine('SELECT change_id FROM change_votes WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), listing_locations: mine('SELECT listing_id, lat, lng FROM listing_spots WHERE listing_id IN (SELECT id FROM listings WHERE user_id=?)'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
       activity: mine('SELECT * FROM events WHERE user_id=?'), rent_dates_entered: mine('SELECT * FROM rents WHERE by_id=?'), lease_answers: mine('SELECT * FROM lease_answers WHERE user_id=?'), files_added: mine('SELECT id, home_id, name, type, size, at FROM files WHERE user_id=?') });
   });
   app.post('/account/delete', async (c) => {
@@ -188,13 +190,13 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     return Promise.all(list.map(async (x) => cleanJpeg(Buffer.from(await x.arrayBuffer())) ?? (() => { throw new UserError('Please choose JPEG photos.'); })()));
   }
   const savePhotos = async (id, user, list) => { for (const p of list) { const key = randomUUID(); await files.put(key, p); listings.addPhoto(id, user, key); } };
-  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), listings.waiting(me(c))), { map: true }); });
+  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), waitingFor(me(c))), { map: true }); });
   app.get('/listings/find-address', async (c) => {
     const { q = '', area = '', province } = c.req.query(); if (q.trim().length < 4) return c.json({ found: [] });
     try { limit(`find:${me(c)}`, 40, 36e5); } catch (e) { return c.json({ message: e.message }, 429); }
     try { return c.json({ found: await places.search(q.slice(0, 160), area.slice(0, 40), rulesFor(core.checkProvince(province)).name) }); } catch (e) { console.error('Address lookup failed', e.message); return c.json({}, 502); }
   });
-  app.get('/listings/yours', (c) => show(c, 'Your listings and enquiries', pages.yours(listings.yours(me(c)), core.today(), listings.waiting(me(c)))));
+  app.get('/listings/yours', (c) => show(c, 'Your listings and enquiries', pages.yours(listings.yours(me(c)), core.today(), waitingFor(me(c)), openingPages.yours({ toAnswer: openings.toAnswer(me(c)), asked: openings.asked(me(c)) }))));
   app.get('/listings/new', (c) => show(c, 'List a place', pages.form({ today: core.today() }), { role: 'landlord', map: true }));
   app.post('/listings/new', async (c) => {
     limit(`list:${me(c)}`, 10, 864e5); const f = await form(c), photos = await readPhotos(f, 8), id = listings.publish(me(c), f);
@@ -231,12 +233,37 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   function nudge(c, id, subject, line) { const e = listings.enquiry(id, me(c), false), to = db.get('SELECT name, email FROM users WHERE id=?', e.other.id); void mailer.send(to.email, `${subject}: ${e.listing.title}`, `Hi ${to.name},\n\n${views.first(c.get('user').name)} ${line}\n\n${appUrl}/enquiries/${id}\n`); }
   app.post('/listings/:id/ask', async (c) => { limit(`ask:${me(c)}`, 20, 864e5); const f = await form(c), id = listings.ask(num(c, 'id'), me(c), { ...f, slots: slots(f) }); nudge(c, id, 'Someone would like to see your place', 'asked about it and suggested times. Please answer within 3 days.'); return back(c, `/enquiries/${id}`, 'Sent.'); });
   app.get('/enquiries/:id/version', (c) => { const e = listings.enquiry(num(c, 'id'), me(c), false); return e ? c.json({ rev: e.rev }) : missing(c); });
-  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); if (e?.stage === 'joined' && e.fresh) return back(c, `/h/${e.home_id}`, WELCOME); return e ? show(c, e.listing.title, pages.enquiry(withPeople(e, me(c)), e.listing.today), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
+  app.get('/enquiries/:id', (c) => { const e = listings.enquiry(num(c, 'id'), me(c)); if (e?.stage === 'joined' && e.fresh && !(e.role === 'landlord' && e.opening?.stage === 'asked')) return back(c, `/h/${e.home_id}`, WELCOME); return e ? show(c, e.listing.title, pages.enquiry(withPeople(e, me(c)), e.listing.today), { role: e.role, poll: { url: `/enquiries/${e.id}/version`, rev: e.rev } }) : missing(c); });
   app.post('/enquiries/:id/messages', async (c) => {
     limit(`msg:${me(c)}`, 60, 6e5); const id = num(c, 'id'); listings.message(id, me(c), (await form(c)).body);
     if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `emsg:${id}:${me(c)}:${Math.floor(now() / 36e5)}`, now()).changes) nudge(c, id, 'New message', 'sent you a message.');
     return c.redirect(`/enquiries/${id}`, 303);
   });
+  // ---- An opening for a roommate, shown only once the renter and the landlord both agree ----
+  const write = (id, subject, line, path) => { const to = db.get('SELECT name, email FROM users WHERE id=?', id); if (to?.email) void mailer.send(to.email, subject, `Hi ${to.name},\n\n${line}\n\n${appUrl}${path}\n`); }, myName = (c) => views.first(c.get('user').name);
+  app.post('/enquiries/:id/opening', async (c) => { limit(`opening:${me(c)}`, 20, 864e5); const id = num(c, 'id'), to = openings.propose(id, me(c), await form(c)); write(to, 'Can your listing show a roommate opening?', `${myName(c)} is looking for a roommate and would like your listing to show it. You can say yes or no.`, `/enquiries/${id}`); return back(c, `/enquiries/${id}`, 'Sent. It shows once they agree.'); });
+  app.post('/enquiries/:id/opening/:answer{yes|no|close}', async (c) => {
+    const id = num(c, 'id'), a = c.req.param('answer'), to = a === 'close' ? openings.close(id, me(c)) : openings.answer(id, me(c), a === 'yes', (await form(c)).seq);
+    write(to, 'Your roommate opening', { yes: `${myName(c)} agreed. The listing now shows the opening for a roommate.`, no: `${myName(c)} would rather not show the opening on the listing. You can talk about it, then ask again.`, close: `${myName(c)} took the roommate opening off the listing.` }[a], `/enquiries/${id}`);
+    return back(c, `/enquiries/${id}`, { yes: 'The listing now shows the opening.', no: "Okay. It won't be shown.", close: 'The opening is closed.' }[a]);
+  });
+  app.post('/listings/:id/roommate', async (c) => { limit(`ask:${me(c)}`, 20, 864e5); const r = openings.ask(num(c, 'id'), me(c), await form(c)); write(r.to, 'Someone asked about your roommate opening', `${myName(c)} would like to know more.`, `/roommates/${r.id}`); return back(c, `/roommates/${r.id}`, 'Sent.'); });
+  app.get('/roommates/:id/version', (c) => { const a = openings.talk(num(c, 'id'), me(c), false); return a ? c.json({ rev: a.rev }) : missing(c); });
+  app.get('/roommates/:id', (c) => { const a = openings.talk(num(c, 'id'), me(c)); return a ? show(c, `You and ${a.name}`, openingPages.talk(a, rulesFor(listings.provinceOf(a.o.listing_id)).zone), { role: 'renter', poll: { url: `/roommates/${a.id}/version`, rev: a.rev } }) : missing(c); });
+  app.post('/roommates/:id/messages', async (c) => {
+    limit(`msg:${me(c)}`, 60, 6e5); const id = num(c, 'id'), to = openings.message(id, me(c), (await form(c)).body);
+    if (db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `rmsg:${id}:${me(c)}:${Math.floor(now() / 36e5)}`, now()).changes) write(to, 'New message', `${myName(c)} sent you a message about sharing a home.`, `/roommates/${id}`);
+    return c.redirect(`/roommates/${id}`, 303);
+  });
+  app.post('/roommates/:id/report', async (c) => {
+    limit(`report:${me(c)}`, 10, 864e5); openings.report(num(c, 'id'), me(c), await form(c));
+    if (moderator) void mailer.send(moderator, 'A roommate conversation was reported', `Please take a look:\n\n${appUrl}/reports\n`); return back(c, `/roommates/${num(c, 'id')}`, "Thank you. We'll take a look. This conversation has ended.");
+  });
+  app.post('/roommates/:id/:answer{yes|no|end}', (c) => {
+    const id = num(c, 'id'), a = c.req.param('answer'), to = a === 'end' ? openings.end(id, me(c)) : openings.reply(id, me(c), a === 'yes');
+    write(to, 'About sharing a home', { yes: `${myName(c)} would like to live together.`, no: `${myName(c)} said it won't work out this time.`, end: `${myName(c)} ended the conversation.` }[a], `/roommates/${id}`); return back(c, `/roommates/${id}`, a === 'yes' ? 'The opening is closed, and everyone else has been told.' : 'They have been told.');
+  });
+  app.post('/reports/roommates/:ask/:by/:answer{keep|remove}', (c) => { if (!isModerator(c)) return missing(c); openings.review(num(c, 'ask'), num(c, 'by'), c.req.param('answer') === 'remove'); return back(c, '/reports', 'Done.'); });
   app.post('/enquiries/:id/:step', async (c) => {
     const f = await form(c), id = num(c, 'id'), e = listings.act(id, me(c), c.req.param('step'), { ...f, slots: slots(f) });
     const step = c.req.param('step'), [subject, line] = e.stage === 'joined' ? ['Your shared home is ready', "confirmed too, so it's rented. Open your shared home."] : step === 'confirm' ? ["Confirm it's rented", "confirmed it's rented. Confirm too, and your shared home opens for you both."]
@@ -245,7 +272,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     nudge(c, id, subject, line);
     return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, WELCOME) : back(c, `/enquiries/${id}`, 'Updated.');
   });
-  app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount())) : missing(c)));
+  app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount(), openingPages.reports(openings.reports()))) : missing(c)));
   app.post('/samples/:what{add|remove}', async (c) => {
     if (!isModerator(c)) return missing(c); const add = c.req.param('what') === 'add';
     if (add) { listings.addSamples(me(c)); void listings.explore(places); } else await files.del(listings.removeSamples().filter((k) => !k.startsWith('sample:')));
@@ -268,7 +295,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   // A roommate who isn't on the lease has no part in the rent, the lease or the record.
   for (const p of ['/lease', '/lease/*', '/rent/*', '/record', '/record/*', '/changes', '/changes/*', '/place', '/claims', '/invite']) home.use(p, async (c, next) => { if (!c.get('v').me.lease) return missing(c); await next(); });
   home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
-  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: v.me.lease ? core.change(id) : null, leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${profiles.homeDetails(v).map((p) => profilePages.contact(p.name, p.list))}${together.people({ v, invites: core.coInvites(id, v.me.user_id), change: v.me.lease ? core.change(id) : null, origin: appUrl })}`); });
+  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: v.me.lease ? core.change(id) : null, leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${profiles.homeDetails(v).map((p) => profilePages.contact(p.name, p.list))}${together.people({ find: openings.forHome(id, me(c)), v, invites: core.coInvites(id, v.me.user_id), change: v.me.lease ? core.change(id) : null, origin: appUrl })}`); });
   home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)), late: Boolean(db.get('SELECT 1 FROM message_starts WHERE home_id=? AND user_id=? AND after_id>0', ...ids(c))) })));
   const visible = (change, v) => (change?.data.add && !change.data.add.lease && v.me.role === 'landlord' ? null : change); // the renters decide on their own roommates
   home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: visible(core.change(id), v), today: core.dayAt(id), files: db.all('SELECT f.*, u.name AS by_name FROM files f JOIN users u ON u.id=f.user_id WHERE home_id=? AND item_id IS NULL ORDER BY f.id DESC', id) })); });

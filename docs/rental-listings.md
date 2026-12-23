@@ -13,7 +13,7 @@
 - Whoever lists a place must say that they own it, or that the owner agreed they can rent it out. The answer and its date are kept, and renters see it with a note that nobody has checked it. Listings from before this was added ask their owner to confirm.
 - **Maps.** A landlord can put a place on the map by finding its address, standing there, or placing a pin. It is optional. Renters see a circle on the listing, prices on the browse map, and can sort by what is near them.
 - **Living score.** How many of 8 everyday places, such as groceries and transit, are about a 15-minute walk or less.
-- Listings show places, never renters. Nobody can search for a person.
+- Listings show places, never renters. Nobody can search for a person. A listing can say there's an opening for a roommate if its renter and landlord both agree, without naming the renter: see `docs/renting-together.md`.
 
 ## Safety
 - Location data is stripped from every photo.
@@ -28,7 +28,7 @@
 - **Phone number at sign-up.** Needs a paid text message service. Do this, with moderation people keep up with, before the sign-up code is removed.
 - **ID checks.** Use a specialist identity service, so the licence goes straight to them and never reaches Good Terms. Keep only "ID checked" and the date. Choose one that deletes the image, and offer a choice besides a driver's licence.
 - **Background or credit checks.** Only with written consent, only once a landlord is ready to offer, through a licensed provider. Needs the lawyer review first (consumer reporting, privacy and human rights laws in each province).
-- Applications, payments, roommates.
+- Applications, payments.
 
 ## Where the location data comes from
 All free, with no account or key. `src/places.js` is the only file that asks them, apart from the map in the browser.

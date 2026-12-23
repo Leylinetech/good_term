@@ -58,6 +58,9 @@ export const rulesFor = (p) => RULES[p] ?? RULES[DEFAULT];
 /** Several renters on one lease. Where no official source was found, it says to check rather than guess. */
 export const together = (p) => (rulesFor(p).shared ? 'When several people sign one lease, the landlord can usually ask any one of them for all of the rent, not only a share.' : 'When several people sign one lease, check what it says about who owes the rent. Each of you may be asked for all of it.');
 export const leaving = (p) => rulesFor(p).leaving ?? "Moving out doesn't by itself take you off the lease, and ending it can affect the others. Ask before you go.";
+/** For roommates. The rules on choosing who shares a home differ by province, so the app keeps to the careful side everywhere. */
+export const LIVING = 'Describe how you live, not who you are or who you want to live with. Leave out things like age, sex, religion, origin, family, health and income.';
+export const offLease = "If you aren't on the lease, your arrangement is with the renter, not the landlord, and the usual rental rules may not protect you. Agree in writing on your share and how much notice you'd each give.";
 /** The furthest day a landlord can offer, counted from today. */
 export const daysAhead = (p, visit = true) => (visit && rulesFor(p).ahead) || 90;
 export const openProvinces = Object.entries(RULES).filter(([, r]) => r.open).map(([k, r]) => [k, r.name]);

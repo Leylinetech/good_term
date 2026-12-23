@@ -67,3 +67,4 @@ dl{grid-template-columns:fit-content(38%) 1fr}dd{overflow-wrap:anywhere;min-widt
 .place{display:grid;gap:12px}.place .acts{align-items:center}[data-say]:empty,[data-nearsay]:empty,.choices:empty{display:none}
 .map summary{min-height:0;display:block}.map summary::before{content:none!important}.map details{color:#241612}.filters .acts{grid-column:1/-1}.filters>button{grid-column:auto}
 @media(max-width:480px){.filters>button{grid-column:1/-1}}
+.filters>.check{grid-column:1/-1}
