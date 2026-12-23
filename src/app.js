@@ -4,6 +4,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createAuth, createLimiter } from './auth.js';
 import { UserError, createCore, text, turnRole } from './core.js';
+import { rulesFor } from './rules.js';
+import { createPlaces } from './places.js';
 import { cleanJpeg } from './jpeg.js';
 import * as pages from './listing-views.js';
 import { createListings } from './listings.js';
@@ -12,6 +14,8 @@ import { createProfiles } from './profiles.js';
 import { homePage } from './home-page.js';
 import * as views from './views.js';
 
+/** For pages with a map, and for the map's background worker, which fetches the map itself. */
+const MAP_RULES = "default-src 'none'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; worker-src 'self' blob:; font-src 'self'; connect-src 'self' https://tiles.openfreemap.org; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const MAX_FILE = 10 * 1024 * 1024, MAX_FILES = 300;
 
 /** Trusts the file's own bytes, not its name or the type the browser claims. */
@@ -24,7 +28,7 @@ function sniff(b) {
 }
 const localPath = (p) => (/^\/(?![/\\])[\w/-]*$/.test(p ?? '') ? p : '');
 
-export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', moderator = '', references = false, now = Date.now }) {
+export function createApp({ db, mailer, files, assets, appUrl, production = false, ipHeader = '', signupCode = '', moderator = '', references = false, now = Date.now, places = createPlaces() }) {
   const core = createCore(db, now), listings = createListings(core), profiles = createProfiles(core, listings, { references }), auth = createAuth(db, now), limit = createLimiter(now), app = new Hono();
   const host = new URL(appUrl).host, COOKIE = production ? '__Host-session' : 'session', cookie = { path: '/', httpOnly: true, sameSite: 'Lax', secure: production };
   /** While testing privately, new people need the code or a working invitation. */
@@ -43,7 +47,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/healthz', (c) => { db.get('SELECT 1'); return c.text('ok'); });
   app.get('/robots.txt', (c) => c.text('User-agent: *\nAllow: /$\nDisallow: /\n'));
   app.get('/assets/:path{.+}', (c) => {
-    const a = assets.get(c.req.param('path'));
+    const a = assets.get(c.req.param('path')); if (/worker\.mjs$/.test(c.req.path)) c.header('content-security-policy', MAP_RULES);
     return a ? c.body(a.body, 200, { 'content-type': a.type, 'cache-control': production ? 'public, max-age=31536000, immutable' : 'no-cache' }) : c.notFound();
   });
   // Forms may only be sent from this site's own pages.
@@ -60,6 +64,8 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   function render(c, title, body, more = {}) {
     const flash = getCookie(c, 'flash'); if (flash) deleteCookie(c, 'flash', { path: '/' });
     const user = c.get('user');
+    // Only pages with a map may talk to the map service, and only to it.
+    if (more.map) c.header('content-security-policy', MAP_RULES);
     return views.page({ title, body, user, waiting: user ? listings.waiting(user.id) : 0, flash, version: assets.version, ...more });
   }
   const show = (c, title, body, more) => c.html(render(c, title, body, more));
@@ -126,7 +132,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/account/export', (c) => {
     const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
     c.header('content-disposition', 'attachment; filename="good-terms-data.json"');
-    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
+    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), listing_locations: mine('SELECT listing_id, lat, lng FROM listing_spots WHERE listing_id IN (SELECT id FROM listings WHERE user_id=?)'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
       activity: mine('SELECT * FROM events WHERE user_id=?'), rent_dates_entered: mine('SELECT * FROM rents WHERE by_id=?'), lease_answers: mine('SELECT * FROM lease_answers WHERE user_id=?'), files_added: mine('SELECT id, home_id, name, type, size, at FROM files WHERE user_id=?') });
   });
   app.post('/account/delete', async (c) => {
@@ -177,12 +183,17 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     return Promise.all(list.map(async (x) => cleanJpeg(Buffer.from(await x.arrayBuffer())) ?? (() => { throw new UserError('Please choose JPEG photos.'); })()));
   }
   const savePhotos = async (id, user, list) => { for (const p of list) { const key = randomUUID(); await files.put(key, p); listings.addPhoto(id, user, key); } };
-  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), listings.waiting(me(c)))); });
+  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), listings.waiting(me(c))), { map: true }); });
+  app.get('/listings/find-address', async (c) => {
+    const { q = '', area = '', province } = c.req.query(); if (q.trim().length < 4) return c.json({ found: [] });
+    try { limit(`find:${me(c)}`, 40, 36e5); } catch (e) { return c.json({ message: e.message }, 429); }
+    try { return c.json({ found: await places.search(q.slice(0, 160), area.slice(0, 40), rulesFor(core.checkProvince(province)).name) }); } catch (e) { console.error('Address lookup failed', e.message); return c.json({}, 502); }
+  });
   app.get('/listings/yours', (c) => show(c, 'Your listings and enquiries', pages.yours(listings.yours(me(c)), core.today(), listings.waiting(me(c)))));
-  app.get('/listings/new', (c) => show(c, 'List a place', pages.form({ today: core.today() }), { role: 'landlord' }));
+  app.get('/listings/new', (c) => show(c, 'List a place', pages.form({ today: core.today() }), { role: 'landlord', map: true }));
   app.post('/listings/new', async (c) => {
     limit(`list:${me(c)}`, 10, 864e5); const f = await form(c), photos = await readPhotos(f, 8), id = listings.publish(me(c), f);
-    await savePhotos(id, me(c), photos); return back(c, `/listings/${id}`, 'Your listing is live.');
+    await savePhotos(id, me(c), photos); await listings.explore(places, id); return back(c, `/listings/${id}`, 'Your listing is live.');
   });
   app.get('/listings/photos/:photo', async (c) => {
     const p = listings.photo(num(c, 'photo')); if (!p || !listings.view(p.listing_id, me(c), isModerator(c))) return missing(c);
@@ -191,10 +202,10 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.get('/listings/:id', (c) => {
     const l = listings.view(num(c, 'id'), me(c), isModerator(c)); if (!l) return missing(c);
-    return show(c, l.title, pages.listing(l, { today: l.today, record: core.record(me(c), 'renter'), moderator: isModerator(c), profile: profiles.card(l.user_id, 'landlord'), hasProfile: Boolean(profiles.get(me(c), l.mine ? 'landlord' : 'renter')) }), { role: l.mine ? 'landlord' : 'renter' });
+    return show(c, l.title, pages.listing(l, { today: l.today, record: core.record(me(c), 'renter'), moderator: isModerator(c), profile: profiles.card(l.user_id, 'landlord'), hasProfile: Boolean(profiles.get(me(c), l.mine ? 'landlord' : 'renter')) }), { role: l.mine ? 'landlord' : 'renter', map: Boolean(l.spot) });
   });
-  app.get('/listings/:id/edit', (c) => { const l = listings.view(num(c, 'id'), me(c)); return l?.mine ? show(c, 'Edit your listing', pages.form({ l, id: l.id, today: core.today() }), { role: 'landlord' }) : missing(c); });
-  app.post('/listings/:id/edit', async (c) => { listings.edit(num(c, 'id'), me(c), await form(c)); return back(c, `/listings/${num(c, 'id')}`, 'Saved.'); });
+  app.get('/listings/:id/edit', (c) => { const l = listings.view(num(c, 'id'), me(c)); return l?.mine ? show(c, 'Edit your listing', pages.form({ l, id: l.id, today: core.today() }), { role: 'landlord', map: true }) : missing(c); });
+  app.post('/listings/:id/edit', async (c) => { listings.edit(num(c, 'id'), me(c), await form(c)); await listings.explore(places, num(c, 'id')); return back(c, `/listings/${num(c, 'id')}`, 'Saved.'); });
   app.post('/listings/:id/photos', async (c) => { const id = num(c, 'id'), list = await readPhotos(await form(c), listings.room(id, me(c))); if (!list.length) throw new UserError('Please choose a photo.'); await savePhotos(id, me(c), list); return back(c, `/listings/${id}`, 'Added.'); });
   app.post('/listings/:id/photos/:photo/delete', async (c) => { await files.del([listings.removePhoto(num(c, 'id'), me(c), num(c, 'photo'))].filter((k) => !k.startsWith('sample:'))); return back(c, `/listings/${num(c, 'id')}`, 'Removed.'); });
   app.post('/listings/:id/renew', (c) => { listings.renew(num(c, 'id'), me(c)); return back(c, `/listings/${num(c, 'id')}`, 'It will show for 45 more days.'); });
@@ -232,7 +243,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount())) : missing(c)));
   app.post('/samples/:what{add|remove}', async (c) => {
     if (!isModerator(c)) return missing(c); const add = c.req.param('what') === 'add';
-    if (add) listings.addSamples(me(c)); else await files.del(listings.removeSamples().filter((k) => !k.startsWith('sample:')));
+    if (add) { listings.addSamples(me(c)); void listings.explore(places); } else await files.del(listings.removeSamples().filter((k) => !k.startsWith('sample:')));
     return back(c, add ? '/listings' : '/reports', add ? 'Sample listings added.' : 'Sample listings removed.');
   });
   app.post('/reports/:id/:answer{keep|remove}', (c) => { if (!isModerator(c)) return missing(c); listings.review(num(c, 'id'), c.req.param('answer') === 'keep'); return back(c, '/reports', 'Done.'); });

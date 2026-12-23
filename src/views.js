@@ -18,10 +18,10 @@ export const HOUSE = (x, wall, door) => html`<g transform="translate(${x} 0)"><p
 const STREET = html`<svg class="street" aria-hidden="true" preserveAspectRatio="xMidYMax slice" viewBox="0 0 1440 150">${[['#8f3220', '#ffc83d'], ['#a03c28', '#14558f'], ['#7c2a1b', '#f3d9cc'], ['#963522', '#6a2c70'], ['#87301f', '#ffc83d'], ['#a03c28', '#f3d9cc'], ['#7c2a1b', '#14558f'], ['#8f3220', '#6a2c70']].map(([w, d], i) => HOUSE(i * 180, w, d))}</svg>`;
 
 /** The whole page. `role` tints the panel; `poll` makes the page watch for the other person's changes. */
-export function page({ title, body, user, role = '', flash, version = '', street = false, wide = false, about = '', poll, waiting = 0 }) {
+export function page({ title, body, user, role = '', flash, version = '', street = false, wide = false, about = '', poll, waiting = 0, map = false }) {
   return html`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Good Terms</title>${about && html`<meta name="description" content="${about}">`}
-<link rel="stylesheet" href="/assets/style.css?v=${version}"><script src="/assets/app.js?v=${version}" defer></script></head>
+<link rel="stylesheet" href="/assets/style.css?v=${version}"><script src="/assets/app.js?v=${version}" defer></script>${map ? html`<link rel="stylesheet" href="/assets/maplibre-6.23.1/maplibre-gl.css"><script type="module" src="/assets/map.js?v=${version}"></script>` : ''}</head>
 <body class="${role}${wide ? ' wide' : ''}"${poll ? html` data-poll="${poll.url}" data-rev="${poll.rev}"` : ''}>
 <header class="bar"><div class="wrap"><a class="brand" href="/">Good Terms</a>${user ? html`<nav aria-label="Account"><a href="/homes">Homes</a><a href="/listings">Listings${waiting ? ` (${waiting})` : ''}</a><a href="/account">${first(user.name)}</a></nav>` : html`<nav aria-label="Account"><a href="/login">Sign in</a></nav>`}</div></header>
 ${street && STREET}<main class="${wide ? 'home' : `wrap${street ? ' under' : ''}`}">${flash && html`<p class="flash" role="status">${flash}</p>`}${body}</main></body></html>`.s;

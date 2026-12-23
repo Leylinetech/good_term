@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createApp } from './app.js';
 import { cloudDb, cloudFiles } from './cloud.js';
 import { runJobs } from './jobs.js';
+import { createPlaces } from './places.js';
 import { createMailer } from './mail.js';
 
 /** The whole app and its database live in one of these, so everyone always sees the same data. */
@@ -26,7 +27,7 @@ export class GoodTerms extends DurableObject {
   fetch(req) { return this.open(new URL(req.url).origin).app.fetch(req); }
   async hourly() {
     const url = this.ctx.storage.kv.get('url'); if (!url) return;
-    await runJobs({ core: this.open(url).core, mailer: this.mailer, appUrl: url });
+    await runJobs({ core: this.open(url).core, mailer: this.mailer, appUrl: url, places: createPlaces() });
   }
 }
 const home = (env) => env.APP.get(env.APP.idFromName('main'), { locationHint: 'enam' }); // eastern North America

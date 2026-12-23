@@ -9,5 +9,7 @@
 - Never present the app as legal advice, a legal notice, or a lease.
 - Before adding fees, payments, deposits, referrals or tenant screening, check real estate licensing. See `docs/rental-rules.md`.
 - New features that collect or share details about people need a look at privacy, human rights and consumer reporting law first.
+- A listing's real location must never reach someone without a booked viewing, not even through distances or nearby places. Use `rough()` in `src/geo.js`.
+- Never rate or describe an area by who lives there, crime, schools or places of worship.
 
 Run `npm test` before pushing. New test files also go in the list in `test/cloudflare.test.js`.

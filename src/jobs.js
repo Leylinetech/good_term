@@ -3,7 +3,7 @@ import { fmtDay, localStamp } from './dates.js';
 import { createListings, isSigning, turnsOf } from './listings.js';
 
 /** Runs hourly. Records missed deadlines and sends each reminder once, not overnight. */
-export async function runJobs({ core, mailer, appUrl }) {
+export async function runJobs({ core, mailer, appUrl, places }) {
   const { db } = core, night = (hour) => hour < 8 || hour >= 21;
   for (const { id } of db.all('SELECT id FROM homes WHERE closed=0')) {
     core.sweep(id); const today = core.dayAt(id);
@@ -18,7 +18,8 @@ export async function runJobs({ core, mailer, appUrl }) {
         `Hi ${to.name},\n\n"${it.title}" ${late ? `was due ${fmtDay(it.due)}. It's not too late to sort it out` : 'needs your answer today'}.\n\n${appUrl}/h/${id}\n`);
     }
   }
-  for (const e of createListings(core).dueNow()) {
+  const listings = createListings(core); if (places) await listings.explore(places);
+  for (const e of listings.dueNow()) {
     if (night(e.hour)) continue;
     for (const role of turnsOf(e)) {
       const late = e.due < e.today, to = db.get('SELECT name, email FROM users WHERE id=?', role === 'landlord' ? e.owner_id : e.renter_id);

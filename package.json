@@ -17,7 +17,9 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
-    "hono": "^5.0.5"
+    "@mapbox/vector-tile": "^3.0.0",
+    "hono": "^5.0.5",
+    "pbf": "^5.2.1"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
