@@ -8,14 +8,14 @@ export async function runJobs({ core, mailer, appUrl, places }) {
   for (const { id } of db.all('SELECT id FROM homes WHERE closed=0')) {
     core.sweep(id); const today = core.dayAt(id);
     if (night(Number(localStamp(core.now(), core.zoneAt(id)).slice(11, 13)))) continue;
-    const people = db.all('SELECT m.role, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.home_id=?', id);
-    if (people.length < 2) continue;
+    const people = core.peopleIn(id).filter((p) => p.lease && p.email);
+    if (new Set(people.map((p) => p.role)).size < 2) continue;
     for (const it of db.all('SELECT * FROM items WHERE home_id=? AND due<=?', id, today)) {
       if (!isOpen(it)) continue;
-      const late = it.due < today, to = people.find((p) => p.role === turnRole(it));
+      const late = it.due < today, to = people.filter((p) => p.role === turnRole(it));
       const added = db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `${late ? 'late' : 'due'}:${it.id}:${it.seq}`, core.now()).changes;
-      if (added && to) await mailer.send(to.email, late ? `Still open: ${it.title}` : `Due today: ${it.title}`,
-        `Hi ${to.name},\n\n"${it.title}" ${late ? `was due ${fmtDay(it.due)}. It's not too late to sort it out` : 'needs your answer today'}.\n\n${appUrl}/h/${id}\n`);
+      if (added) for (const p of to) await mailer.send(p.email, late ? `Still open: ${it.title}` : `Due today: ${it.title}`,
+        `Hi ${p.name},\n\n"${it.title}" ${late ? `was due ${fmtDay(it.due)}. It's not too late to sort it out` : 'needs your answer today'}.\n\n${appUrl}/h/${id}\n`);
     }
   }
   const listings = createListings(core); if (places) await listings.explore(places);

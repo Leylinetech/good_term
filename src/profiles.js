@@ -63,12 +63,17 @@ export function createProfiles(core, listings, { references = false } = {}) {
     const h = get(userId, role)?.hidden ?? {}, at = PRIVATE[role];
     return Object.entries(home ? { ...at.agreed, ...at.home } : at.agreed).filter(([k]) => h[k]).map(([k, label]) => [label, h[k]]);
   }
+  /** What one person in a shared home may see of the other side. A roommate who isn't on the lease gets only the number for urgent repairs. */
+  function homeDetails(v) {
+    if (v.home.closed) return [];
+    return v.them.filter((p) => p.lease).map((p) => ({ name: p.name, list: v.me.lease ? details(p.user_id, p.role, true) : details(p.user_id, p.role, true).filter(([label]) => label === PRIVATE.landlord.home.urgent) }));
+  }
   /** Has this person filled in what a lease needs? */
   const ready = (userId, role) => { const h = get(userId, role)?.hidden; return Boolean(h?.legal && (h.phone || h.email)); };
 
-  /** Keeps a copy of what each person promised when the home began, so later edits don't change it. */
-  function keep(homeId) {
-    for (const m of db.all('SELECT user_id, role FROM members WHERE home_id=?', homeId)) { const p = get(m.user_id, m.role)?.shown.promises; if (p?.length) db.run('INSERT OR IGNORE INTO home_promises(home_id,user_id,list) VALUES(?,?,?)', homeId, m.user_id, JSON.stringify(p)); }
+  /** Keeps a copy of what each person promised when they joined, so later edits don't change it. Pass a person to keep only theirs. */
+  function keep(homeId, only) {
+    for (const m of core.peopleIn(homeId).filter((p) => p.lease && (!only || p.user_id === only))) { const p = get(m.user_id, m.role)?.shown.promises; if (p?.length) db.run('INSERT OR IGNORE INTO home_promises(home_id,user_id,list) VALUES(?,?,?)', homeId, m.user_id, JSON.stringify(p)); }
   }
   function promises(homeId, person) {
     const row = db.get('SELECT list FROM home_promises WHERE home_id=? AND user_id=?', homeId, person.user_id); if (!row) return [];
@@ -95,5 +100,5 @@ export function createProfiles(core, listings, { references = false } = {}) {
   const dropReference = (userId, role) => db.run('DELETE FROM profile_references WHERE user_id=? AND role=?', userId, role);
 
   const forget = (userId) => { for (const t of ['profiles', 'profile_references', 'home_promises']) db.run(`DELETE FROM ${t} WHERE user_id=?`, userId); };
-  return { references, get, save, card, details, ready, keep, promises, reference, askReference, asked, answerReference, showReference, dropReference, forget };
+  return { references, get, save, card, details, homeDetails, ready, keep, promises, reference, askReference, asked, answerReference, showReference, dropReference, forget };
 }

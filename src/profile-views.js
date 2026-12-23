@@ -61,10 +61,10 @@ export const nudge = (role, have, next, who) => (role === 'renter' ? have ? html
 /** The other person's details, once an offer is accepted. */
 export const lease = ({ theirs, ready }, who, role, next) => html`<div><h3>${who}'s details for the lease</h3>${theirs.length ? dl(theirs) : html`<p>${who} hasn't added any yet.</p>`}<p class="small">${ready ? html`${who} can see yours too.` : html`<a href="/profile/${role}/edit?next=${encodeURIComponent(next)}">Add your details</a> so ${who} can see them too.`} These are hidden again if either of you steps back.</p></div>`;
 /** In the shared home. */
-export const contact = (v, theirs) => (v.other && !v.home.closed && theirs.length ? html`<details><summary>${first(v.other.name)}'s contact details</summary>${dl(theirs)}</details>` : '');
+export const contact = (name, theirs) => (theirs.length ? html`<details><summary>${first(name)}'s contact details</summary>${dl(theirs)}</details>` : '');
 export function promises(v, my, theirs) {
   const list = (title, l) => (l.length ? html`<div><h3>${title}</h3><ul class="plain">${l.map((p) => html`<li>${p.label}${p.counted ? html`<br><span class="small">${p.total ? `${p.kept} of ${p.total} kept so far` : 'Nothing to count yet'}</span>` : ''}</li>`)}</ul></div>` : '');
-  return my.length || theirs.length ? html`<div class="item"><h2>What you promised each other</h2>${list('You', my)}${v.other ? list(first(v.other.name), theirs) : ''}</div>` : '';
+  return my.length || theirs.some((t) => t.list.length) ? html`<div class="item"><h2>What you promised each other</h2>${list('You', my)}${theirs.map((t) => list(t.name, t.list))}</div>` : '';
 }
 
 export const askReference = (r, token) => { const who = first(r.name); return html`<section class="panel narrow"><h1>${who} asked you for a reference</h1><p>You rented ${r.role === 'renter' ? 'a home to' : 'a home from'} ${who}. Please answer only from your own experience. ${who} sees your answers and decides whether to show them. We don't ask for your name.</p>

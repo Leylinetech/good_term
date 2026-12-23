@@ -48,6 +48,8 @@ Set `MODERATOR_EMAIL` to your own account's email to review reported listings at
 
 Good Terms follows the rental rules of the province a home is in: visit hours, notice, deposits, rent increases, lease forms and local time. They live in `src/rules.js` with their official sources. What is covered, and what isn't, is in `docs/rental-rules.md`.
 
+Several renters can share a home, on the lease or not. How that works is in `docs/renting-together.md`.
+
 ## Profiles
 
 Each person can have a renter profile and a landlord profile at `/profile`. Who sees what, and when, is in `docs/profiles.md`.
@@ -96,7 +98,7 @@ The app itself doesn't depend on Cloudflare. `src/worker.js` and `src/cloud.js` 
 
 ## Not built yet
 
-Roommates or more than one landlord per home, email address verification, payments and subscriptions, unpaid-rent tracking, French, and phone apps. It works in a phone's browser.
+More than one landlord per home, applying for a listing as a group, email address verification, payments and subscriptions, unpaid-rent tracking, French, and phone apps. It works in a phone's browser.
 
 ## Tests
 

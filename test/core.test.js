@@ -129,8 +129,8 @@ test('rent counts once both agree on the date', () => {
 });
 test('lease answers stay private until both have replied', () => {
   const s = setup(); s.core.answerLease(s.home, s.maya, 'change');
-  const seen = s.core.lease(s.home, s.daniel); assert.equal(seen.theirs, null); assert.equal(seen.waiting, true);
-  s.core.answerLease(s.home, s.daniel, 'year'); assert.equal(s.core.lease(s.home, s.daniel).theirs, 'change');
+  const seen = s.core.lease(s.home, s.daniel); assert.deepEqual(seen.theirs, []); assert.equal(seen.waiting, true);
+  s.core.answerLease(s.home, s.daniel, 'year'); assert.deepEqual(s.core.lease(s.home, s.daniel).theirs.map((x) => x.answer), ['change']);
   refuses(() => s.core.answerLease(s.home, s.daniel, 'month'), /both answered/);
 });
 test('changing the home details takes both people', () => {

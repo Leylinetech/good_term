@@ -1,6 +1,6 @@
 # Rental rules by province
 
-Every home and listing has a province, and the app follows its rules. They are kept in `src/rules.js`, each with links to its official sources. Last checked December 22, 2026, mostly from search summaries of official pages rather than a full reading of each Act.
+Every home and listing has a province, and the app follows its rules. They are kept in `src/rules.js`, each with links to its official sources. Last checked December 23, 2026, mostly from search summaries of official pages rather than a full reading of each Act.
 
 This is general information. **A lawyer should review it before real people rely on it.**
 
@@ -28,6 +28,22 @@ This is general information. **A lawyer should review it before real people rely
 
 Deposit limits, lease forms, rent increase notice and limits, and what happens when a lease ends. Yearly rent limits aren't shown as numbers, because they change.
 
+## Sharing a lease
+
+| Province | Each renter can be asked for all of the rent | One renter's notice |
+|---|---|---|
+| Alberta | Yes | Leaving the lease needs the landlord and other renters to agree |
+| British Columbia | Yes | Ends it for everyone |
+| Manitoba | Only confirmed for Manitoba Housing | Not found |
+| New Brunswick | Yes | Not found |
+| Newfoundland and Labrador | Not found | Ends it for everyone |
+| Nova Scotia | Yes | Ends it for everyone, and others can ask for a new lease |
+| Ontario | Yes | Normally has to come from all renters together |
+| Prince Edward Island | Yes, from one 2024 appeal order | Not found |
+| Saskatchewan | Yes | Not found |
+
+Where nothing was found, the app tells people to check rather than guessing. These come from search summaries: the official pages couldn't be opened while this was built, so **a person should read them**. BC's guideline may have been updated in December 2026.
+
 ## Not open yet
 
 - **Quebec.** Its rules are recorded, but businesses serving Quebec generally need to offer French, and the app is only in English. Quebec also has its own privacy law.
@@ -39,4 +55,5 @@ Deposit limits, lease forms, rent increase notice and limits, and what happens w
 - Consumer reporting law outside Ontario, for references and shared records.
 - Privacy law: Alberta and BC have their own private-sector laws. The federal one covers most others.
 - Seven days' notice for routine repairs in New Brunswick is explained, not enforced.
-- Some rentals follow other rules, such as sharing a kitchen with the owner, student housing or mobile homes.
+- Whether, and where, a renter needs the landlord's agreement before a roommate moves in. The app only says to read the lease.
+- Some rentals follow other rules, such as sharing a kitchen or bathroom with the owner (confirmed for Alberta, BC, New Brunswick and Ontario), student housing or mobile homes.

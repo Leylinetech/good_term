@@ -12,6 +12,7 @@ import { createListings } from './listings.js';
 import * as profilePages from './profile-views.js';
 import { createProfiles } from './profiles.js';
 import { homePage } from './home-page.js';
+import * as together from './people-views.js';
 import * as views from './views.js';
 
 /** For pages with a map, and for the map's background worker, which fetches the map itself. */
@@ -73,10 +74,10 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   const form = (c) => c.req.parseBody({ all: true });
   const enter = (c, t, next) => { setCookie(c, COOKIE, t, { ...cookie, maxAge: auth.maxAge }); return c.redirect(localPath(next) || '/homes', 303); };
   const slots = (f) => [0, 1, 2].map((n) => ({ date: f[`date${n}`], start: f[`start${n}`], end: f[`end${n}`] }));
-  /** Lets the other person know, without putting private details in the email. */
-  function tell(homeId, userId, subject, line, tab = '') {
-    const { other, me } = core.view(homeId, userId);
-    if (other) void mailer.send(other.email, subject, `Hi ${other.name},\n\n${me.name} ${line}\n\n${appUrl}/h/${homeId}${tab}\n`);
+  /** Lets the other side know, without putting private details in the email. Pass a list to choose who hears. */
+  function tell(homeId, userId, subject, line, tab = '', list) {
+    const v = core.view(homeId, userId);
+    for (const p of list ?? v.them.filter((x) => x.lease || !tab)) if (p.email && p.user_id !== userId) void mailer.send(p.email, subject, `Hi ${p.name},\n\n${v.me.name} ${line}\n\n${appUrl}/h/${homeId}${tab}\n`);
   }
 
   app.onError((e, c) => {
@@ -107,7 +108,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.post('/reset/:token', async (c) => { limit(`reset:${ip(c)}`, 20, 36e5); return enter(c, await auth.finishReset(c.req.param('token'), (await form(c)).password)); });
 
   // ---- Links that work without an account ----
-  app.get('/invite/:token', (c) => { const i = core.invite(c.req.param('token')); return i ? show(c, 'Invitation', views.invitation(i, c.get('user'), c.req.param('token')), { street: true }) : missing(c); });
+  app.get('/invite/:token', (c) => { const i = core.invite(c.req.param('token')); return i ? show(c, 'Invitation', (i.co ? together : views).invitation(i, c.get('user'), c.req.param('token')), { street: true }) : missing(c); });
   app.get('/s/:token', (c) => { const s = core.shared(c.req.param('token')); if (!s) return missing(c); c.header('x-robots-tag', 'noindex'); return show(c, 'Shared record', views.sharedRecord(s), { street: true, role: s.role }); });
 
   app.get('/reference/:token', (c) => { const r = profiles.asked(c.req.param('token')); if (!r) return missing(c); c.header('x-robots-tag', 'noindex'); return show(c, 'A reference', profilePages.askReference(r, c.req.param('token')), { street: true }); });
@@ -120,7 +121,8 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   // ---- Everything below needs an account ----
   app.use(async (c, next) => { if (!c.get('user')) return c.redirect(c.req.method === 'GET' && localPath(c.req.path) ? `/login?next=${encodeURIComponent(c.req.path)}` : '/login', 303); await next(); });
   app.post('/invite/:token', (c) => {
-    const id = core.acceptInvite(c.req.param('token'), c.get('user').id);
+    const u = c.get('user').id, co = core.invite(c.req.param('token'))?.co, id = core.acceptInvite(c.req.param('token'), u);
+    if (co) { profiles.keep(id, u); tell(id, u, 'Someone joined your home', 'joined your home on Good Terms.', '', core.peopleIn(id)); return back(c, `/h/${id}`, "You've joined. Everyone in this home can see what you add here."); }
     profiles.keep(id); tell(id, c.get('user').id, 'You\'re both on Good Terms', 'joined your home.'); return back(c, `/h/${id}`, 'You\'ve joined. Everything here is shared between the two of you.');
   });
   app.get('/homes', (c) => { const u = c.get('user'); return show(c, 'Your homes', views.homes(core.homesOf(u.id).map((h) => { core.sweep(h.id); return { ...h, waiting: core.waiting(h.id, u.id) }; }))); });
@@ -132,7 +134,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.get('/account/export', (c) => {
     const u = c.get('user'), mine = (sql) => db.all(sql, u.id);
     c.header('content-disposition', 'attachment; filename="good-terms-data.json"');
-    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), listing_locations: mine('SELECT listing_id, lat, lng FROM listing_spots WHERE listing_id IN (SELECT id FROM listings WHERE user_id=?)'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
+    return c.json({ account: u, homes: core.homesOf(u.id), record: mine('SELECT * FROM commitments WHERE user_id=?'), praise_received: mine('SELECT item_id, word FROM praise WHERE to_id=?'), messages_sent: mine('SELECT * FROM messages WHERE user_id=?'), profiles: mine('SELECT role, shown, hidden, updated FROM profiles WHERE user_id=?'), references: mine('SELECT role, answers, shown FROM profile_references WHERE user_id=?'), viewings_and_answers: mine('SELECT * FROM enquiry_marks WHERE user_id=?'), promises: mine('SELECT * FROM home_promises WHERE user_id=?'), renting_together: mine('SELECT home_id, lease, joined, left_at FROM co_renters WHERE user_id=?'), people_invited: mine('SELECT home_id, name, lease FROM co_invites WHERE by_id=?'), changes_agreed: mine('SELECT change_id FROM change_votes WHERE user_id=?'), listings: mine('SELECT * FROM listings WHERE user_id=?'), listing_locations: mine('SELECT listing_id, lat, lng FROM listing_spots WHERE listing_id IN (SELECT id FROM listings WHERE user_id=?)'), enquiries: mine('SELECT * FROM enquiries WHERE renter_id=?'), enquiry_messages_sent: mine('SELECT * FROM enquiry_messages WHERE user_id=?'),
       activity: mine('SELECT * FROM events WHERE user_id=?'), rent_dates_entered: mine('SELECT * FROM rents WHERE by_id=?'), lease_answers: mine('SELECT * FROM lease_answers WHERE user_id=?'), files_added: mine('SELECT id, home_id, name, type, size, at FROM files WHERE user_id=?') });
   });
   app.post('/account/delete', async (c) => {
@@ -140,13 +142,16 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     const keys = db.tx(() => {
       profiles.forget(u.id); const gone = listings.forget(u.id);
       for (const h of core.homesOf(u.id)) {
-        if (core.view(h.id, u.id).other) { db.run('UPDATE homes SET closed=1, rev=rev+1 WHERE id=?', h.id); db.run('DELETE FROM changes WHERE home_id=?', h.id); db.run('DELETE FROM lease_answers WHERE home_id=?', h.id); continue; }
+        const v = core.view(h.id, u.id), others = v.people.length > 1;
+        if (!h.closed && v.me.role === 'renter' && (!v.me.lead || v.mates.some((p) => p.lease))) { core.leave(h.id, u.id); continue; } // the others are staying
+        db.run('DELETE FROM change_votes WHERE change_id IN (SELECT id FROM changes WHERE home_id=?)', h.id);
+        if (others) { db.run('UPDATE homes SET closed=1, rev=rev+1 WHERE id=?', h.id); for (const t of ['changes', 'lease_answers', 'co_invites']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id); continue; }
         gone.push(...db.all('SELECT key FROM files WHERE home_id=?', h.id).map((f) => f.key));
         for (const t of ['events', 'praise']) db.run(`DELETE FROM ${t} WHERE item_id IN (SELECT id FROM items WHERE home_id=?)`, h.id);
-        for (const t of ['files', 'items', 'messages', 'rents', 'changes', 'invites', 'lease_answers', 'commitments', 'home_promises', 'home_places', 'members']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id);
+        for (const t of ['files', 'items', 'messages', 'rents', 'changes', 'invites', 'lease_answers', 'commitments', 'home_promises', 'home_places', 'co_invites', 'message_starts', 'co_renters', 'members']) db.run(`DELETE FROM ${t} WHERE home_id=?`, h.id);
         db.run('DELETE FROM homes WHERE id=?', h.id);
       }
-      for (const t of ['sessions', 'resets', 'shares']) db.run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+      for (const t of ['sessions', 'resets', 'shares', 'change_votes']) db.run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
       db.run("UPDATE users SET name='Former member', email=NULL, pass=NULL WHERE id=?", u.id);
       return gone;
     });
@@ -260,15 +265,18 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     return show(c, title, views.homeFrame({ v, tab, unread: tab === '/messages' ? 0 : core.unread(id, me), waiting: core.waiting(id, me), invite: core.inviteFor(id), origin: appUrl }, body), { role: v.me.role, poll: { url: `/h/${id}/version`, rev } });
   };
   const ids = (c) => [c.get('v').home.id, c.get('user').id];
+  // A roommate who isn't on the lease has no part in the rent, the lease or the record.
+  for (const p of ['/lease', '/lease/*', '/rent/*', '/record', '/record/*', '/changes', '/changes/*', '/place', '/claims', '/invite']) home.use(p, async (c, next) => { if (!c.get('v').me.lease) return missing(c); await next(); });
   home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
-  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: core.change(id), leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${v.other && !v.home.closed ? profilePages.contact(v, profiles.details(v.other.user_id, v.other.role, true)) : ''}`); });
-  home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)) })));
-  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: core.change(id), today: core.dayAt(id), files: db.all('SELECT * FROM files WHERE home_id=? AND item_id IS NULL ORDER BY id DESC', id) })); });
-  home.get('/record', (c) => { const v = c.get('v'), { me, other } = v, id = v.home.id;
-    return frame(c, '/record', 'Record', views.html`${views.recordTab({ v, mine: core.record(me.user_id, me.role, id), theirs: other && core.record(other.user_id, other.role, id), all: core.record(me.user_id, me.role), shares: core.shares(me.user_id, me.role), origin: appUrl })}${profilePages.promises(v, profiles.promises(id, me), other ? profiles.promises(id, other) : [])}`); });
+  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '', v.home.label, views.html`${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: v.me.lease ? core.change(id) : null, leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${profiles.homeDetails(v).map((p) => profilePages.contact(p.name, p.list))}${together.people({ v, invites: core.coInvites(id, v.me.user_id), change: v.me.lease ? core.change(id) : null, origin: appUrl })}`); });
+  home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)), late: Boolean(db.get('SELECT 1 FROM message_starts WHERE home_id=? AND user_id=? AND after_id>0', ...ids(c))) })));
+  const visible = (change, v) => (change?.data.add && !change.data.add.lease && v.me.role === 'landlord' ? null : change); // the renters decide on their own roommates
+  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, lease: core.lease(...ids(c)), rents: core.rentRows(id), change: visible(core.change(id), v), today: core.dayAt(id), files: db.all('SELECT f.*, u.name AS by_name FROM files f JOIN users u ON u.id=f.user_id WHERE home_id=? AND item_id IS NULL ORDER BY f.id DESC', id) })); });
+  home.get('/record', (c) => { const v = c.get('v'), { me } = v, id = v.home.id, side = v.them.filter((p) => p.lease);
+    return frame(c, '/record', 'Record', views.html`${views.recordTab({ v, mine: core.record(me.user_id, me.role, id), theirs: side.map((p) => ({ name: views.first(p.name), ...core.record(p.user_id, p.role, id) })), all: core.record(me.user_id, me.role), shares: core.shares(me.user_id, me.role), origin: appUrl })}${profilePages.promises(v, profiles.promises(id, me), side.map((p) => ({ name: views.first(p.name), list: profiles.promises(id, p) })))}`); });
 
   async function saveFile(c, file, itemId) {
-    const [id, user] = ids(c); core.member(id, user);
+    const [id, user] = ids(c); core.member(id, user, { lease: !itemId });
     if (!(file instanceof File) || !file.size) throw new UserError('Please choose a file.');
     if (file.size > MAX_FILE) throw new UserError('Files can be up to 10 MB.');
     const body = Buffer.from(await file.arrayBuffer()), type = sniff(body);
@@ -280,7 +288,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     db.run('INSERT INTO files(home_id,item_id,user_id,name,type,size,key,at) VALUES(?,?,?,?,?,?,?,?)', id, itemId || null, user, name, type, body.length, key, now()); core.touch(id);
   }
   home.get('/files/:file', async (c) => {
-    const f = db.get('SELECT * FROM files WHERE id=? AND home_id=?', Number(c.req.param('file')), c.get('v').home.id); if (!f) return missing(c);
+    const f = db.get('SELECT * FROM files WHERE id=? AND home_id=?', Number(c.req.param('file')), c.get('v').home.id); if (!f || (!f.item_id && !c.get('v').me.lease)) return missing(c);
     const body = await files.get(f.key); if (!body) return missing(c);
     return c.body(body, 200, { 'content-type': f.type, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600',
       'content-disposition': `${f.type === 'application/pdf' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}` });
@@ -293,7 +301,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     const item = core.addItem(id, user, { ...f, slots: slots(f) }); if (photo) await saveFile(c, photo, item);
     const renter = c.get('v').me.role === 'renter';
     tell(id, user, renter ? `New repair request${f.urgent ? ' (urgent)' : ''}` : 'A visit to agree on', renter ? 'reported something at home. Please reply with times that work.' : 'would like to visit. Please pick a time that suits you.');
-    return back(c, `/h/${id}`, c.get('v').other ? `Sent to ${c.get('v').other.name}.` : 'Saved. They\'ll see it once they join.');
+    return back(c, `/h/${id}`, c.get('v').other ? `Sent to ${views.join(c.get('v').them.map((p) => p.name))}.` : 'Saved. They\'ll see it once they join.');
   });
   home.post('/items/:item/praise', async (c) => { core.praise(...ids(c), Number(c.req.param('item')), (await form(c)).word); return back(c, `/h/${ids(c)[0]}`); });
   home.post('/items/:item/:action', async (c) => {
@@ -305,17 +313,29 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   home.post('/claims', async (c) => { const [id, user] = ids(c); core.claimVisit(id, user, (await form(c)).day); tell(id, user, 'Please take a look at your record', 'reported something that needs your view. It only counts if you agree.'); return back(c, `/h/${id}`, 'Sent. It counts only if they agree.'); });
   home.post('/messages', async (c) => {
     const [id, user] = ids(c); limit(`msg:${user}`, 60, 6e5); core.addMessage(id, user, (await form(c)).body);
-    const { other } = c.get('v'), hour = Math.floor(now() / 36e5); // at most one email an hour
-    if (other && db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `msg:${id}:${other.user_id}:${hour}`, now()).changes) tell(id, user, 'You have a new message', 'sent you a message.', '/messages');
+    const hour = Math.floor(now() / 36e5); // at most one email an hour
+    tell(id, user, 'You have a new message', 'sent a message to your home.', '/messages', core.peopleIn(id).filter((p) => p.user_id !== user && db.run('INSERT OR IGNORE INTO mail_log(ref,at) VALUES(?,?)', `msg:${id}:${p.user_id}:${hour}`, now()).changes));
     return c.redirect(`/h/${id}/messages#compose`, 303);
   });
   home.post('/place', async (c) => { core.choosePlace(...ids(c), (await form(c)).province); return back(c, `/h/${ids(c)[0]}`, 'Saved. Dates and visit times now follow the rules there.'); });
-  home.post('/lease', async (c) => { const [id, user] = ids(c), a = (await form(c)).answer; core.answerLease(id, user, a); if (a) tell(id, user, 'Lease check-in', core.lease(id, user).both ? 'answered, so you can now see each other\'s replies.' : 'answered the lease check-in. Neither of you sees the other\'s reply until you both have.', '/lease'); return c.redirect(`/h/${id}/lease`, 303); });
+  home.post('/lease', async (c) => { const [id, user] = ids(c), a = (await form(c)).answer; core.answerLease(id, user, a); if (a) tell(id, user, 'Lease check-in', core.lease(id, user).both ? 'answered, so everyone on the lease can now see the replies.' : 'answered the lease check-in. Replies stay private until everyone on the lease has answered.', '/lease', core.peopleIn(id).filter((p) => p.lease)); return c.redirect(`/h/${id}/lease`, 303); });
   home.post('/lease/clear', (c) => { core.clearLease(...ids(c)); return c.redirect(`/h/${ids(c)[0]}/lease`, 303); });
   home.post('/rent/:period', async (c) => { const [id, user] = ids(c); core.setRent(id, user, c.req.param('period'), (await form(c)).day); tell(id, user, 'A rent date to check', 'entered the day rent was paid. Please check that you agree.', '/lease'); return back(c, `/h/${id}/lease`, 'Saved. It counts once they agree.'); });
   home.post('/rent/:period/agree', async (c) => { core.agreeRent(...ids(c), c.req.param('period'), (await form(c)).day); return back(c, `/h/${ids(c)[0]}/lease`, 'You both agree.'); });
-  home.post('/changes', async (c) => { const [id, user] = ids(c); core.propose(id, user, await form(c)); if (c.get('v').other) tell(id, user, 'A change to agree on', 'suggested a change to your home\'s details.'); return back(c, `/h/${id}/lease`, c.get('v').other ? 'Sent. Nothing changes until they agree.' : 'Saved.'); });
-  home.post('/changes/:change/:answer{yes|no}', (c) => { const yes = c.req.param('answer') === 'yes'; core.answerChange(...ids(c), c.req.param('change'), yes); return back(c, `/h/${ids(c)[0]}`, yes ? 'Agreed and updated.' : 'Nothing was changed.'); });
+  home.post('/changes', async (c) => { const [id, user] = ids(c); const f = await form(c); core.propose(id, user, f);
+    const waiting = core.change(id)?.missing ?? []; if (waiting.length) tell(id, user, 'A change to agree on', 'suggested a change to your home.', '', waiting);
+    return back(c, `/h/${id}${f.add ? '#people' : '/lease'}`, waiting.length ? `Sent. Nothing changes until ${waiting.length > 1 ? 'everyone agrees' : 'they agree'}.` : f.add ? 'Ready. Send them the link below.' : 'Saved.'); });
+  home.post('/changes/:change/:answer{yes|no}', (c) => {
+    const [id, user] = ids(c), yes = c.req.param('answer') === 'yes', was = core.change(id), done = core.answerChange(id, user, c.req.param('change'), yes);
+    if (done && was.data.add) tell(id, user, 'You can send the link now', `agreed to add ${was.data.add.name}. The link is on your home's page, under "People in this home".`, '', core.peopleIn(id).filter((p) => p.user_id === was.by_id));
+    return back(c, `/h/${id}`, !yes ? 'Nothing was changed.' : done ? 'Agreed and updated.' : "Thanks. It takes effect once everyone has agreed.");
+  });
+  // ---- Renting together ----
+  home.post('/coming/:id/:what{renew|drop}', (c) => { const [id, user] = ids(c), renew = c.req.param('what') === 'renew'; core[renew ? 'renewCoInvite' : 'dropCoInvite'](id, user, Number(c.req.param('id'))); return back(c, `/h/${id}#people`, renew ? 'New link ready. The old one no longer works.' : 'Cancelled.'); });
+  home.post('/people/:id/remove', (c) => { const [id, user] = ids(c); core.removeRoommate(id, user, Number(c.req.param('id'))); return back(c, `/h/${id}#people`, 'They no longer see this home.'); });
+  home.post('/leave', (c) => { const [id, user] = ids(c), others = core.peopleIn(id), { name } = c.get('user'); core.leave(id, user);
+    for (const p of others) if (p.user_id !== user && p.email) void mailer.send(p.email, 'Someone left your shared home', `Hi ${p.name},\n\n${name} left your shared home on Good Terms. This is not a legal notice, and the lease itself hasn't changed.\n\n${appUrl}/h/${id}\n`);
+    return back(c, '/homes', 'You have left that home. Your own record stays with you.'); });
   home.post('/invite', (c) => { core.newInvite(...ids(c)); return back(c, `/h/${ids(c)[0]}`, 'New link ready. The old one no longer works.'); });
   home.post('/record/:entry/:action', async (c) => { const a = c.req.param('action'); core.answerCommitment(...ids(c), Number(c.req.param('entry')), a, (await form(c)).reason); return back(c, `/h/${ids(c)[0]}${['accept', 'dispute'].includes(a) ? '' : '/record'}`, 'Saved.'); });
   app.route('/h/:home', home);
