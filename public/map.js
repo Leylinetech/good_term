@@ -1,11 +1,12 @@
 // Maps and location. Loaded only on pages that have a map. Everything still works without it.
-const LIB = '/assets/maplibre-6.23.1/', dark = matchMedia('(prefers-color-scheme: dark)').matches, MARK = dark ? '#ff9d83' : '#b9472f';
+// The map is always the light one, even in dark mode, because the dark one is hard to read.
+const LIB = '/assets/maplibre-6.23.1/', MARK = '#b9472f';
 const NOTE = { away: "We couldn't get your location. Check that your browser allows it.", none: "We couldn't find that address. Check the number and city, or place the pin yourself.", down: "Address lookup isn't answering right now. You can place the pin yourself, or list without a map." };
 let lib;
 async function draw(el, o, view) {
   lib ??= import(`${LIB}maplibre-gl.mjs`).then((m) => { m.setWorkerUrl(`${LIB}maplibre-gl-worker.mjs`); return m; });
   try {
-    const m = await lib, map = new m.Map({ container: el, style: `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`, cooperativeGestures: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 17, attributionControl: { compact: true }, ...view });
+    const m = await lib, map = new m.Map({ container: el, style: 'https://tiles.openfreemap.org/styles/positron', cooperativeGestures: true, dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 17, attributionControl: { compact: true }, ...view });
     map.touchZoomRotate.disableRotation(); map.addControl(new m.NavigationControl({ showCompass: false }), 'top-right'); el.map = map; return { m, map };
   } catch { el.classList.add('nomap'); el.textContent = "The map couldn't load."; return null; }
 }
