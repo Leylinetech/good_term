@@ -16,3 +16,4 @@
 
 Run `npm test` before pushing. New test files also go in the list in `test/cloudflare.test.js`.
 - Move-in and move-out checks: nobody can change or remove someone else's words, notes stay once anyone has answered, and a check locks when everyone on the lease agrees. Never say it replaces a province's official report, and never have the app decide who pays for damage.
+- Keep it simple. One main button per step, optional parts folded, and anything waiting on someone counted in the header and listed on **My homes**. Never fold away a safety note, a province's rule someone needs at that moment, or what a person is agreeing to.

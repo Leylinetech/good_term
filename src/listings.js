@@ -239,7 +239,7 @@ export function createListings(core) {
 
   const WAITS = `(CASE WHEN l.user_id=? THEN e.stage='reply' OR (e.stage='offered' AND json_extract(e.offer,'$.agreed')=1 AND json_extract(e.offer,'$.landlord') IS NULL)
       ELSE e.stage='choose' OR (e.stage='offered' AND json_extract(e.offer,'$.renter') IS NULL) END
-    OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END)
+    OR EXISTS(SELECT 1 FROM enquiry_messages m WHERE m.enquiry_id=e.id AND m.user_id<>? AND (e.stage<>'joined' OR m.step=0) AND NOT (e.stage='gone' AND m.user_id=e.renter_id) AND m.id>CASE WHEN l.user_id=? THEN e.landlord_read ELSE e.renter_read END)
     OR EXISTS(SELECT 1 FROM enquiry_marks k WHERE k.enquiry_id=e.id AND k.user_id=? AND k.status='claimed' AND k.day>=?))`, claimsFrom = () => addDays(lastDay(), -CLAIM);
   const waiting = (u) => db.get(`SELECT count(*) n FROM enquiries e JOIN listings l ON l.id=e.listing_id WHERE (l.user_id=? OR e.renter_id=?) AND ${WAITS}`, u, u, u, u, u, u, claimsFrom()).n;
   /** Everything this person has listed or asked about. */

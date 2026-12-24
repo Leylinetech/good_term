@@ -47,7 +47,7 @@ ${k.entries.length ? html`<div class="acts"><button type="button" data-print>Pri
 
 const status = (k) => (k.done ? 'Everyone agreed' : k.turn ? 'Waiting for your answer' : k.mine ? "Not agreed by everyone yet" : 'In progress');
 /** On the Lease tab. */
-export const summary = (v, both) => html`<h2>Condition of the home</h2><ul class="list">${Object.entries(KINDS).map(([x, t]) => html`<li><a href="/h/${v.home.id}/check/${x}"><b>${t}</b><span class="small">${both[x] ? status(both[x]) : v.home.closed ? "Wasn't done" : 'Not started'}</span></a></li>`)}</ul>`;
+export const summary = (v, both, leaving) => html`<h2>Condition of the home</h2><ul class="list">${Object.entries(KINDS).filter(([x]) => x === 'in' || both.out || leaving || v.home.closed).map(([x, t]) => html`<li><a href="/h/${v.home.id}/check/${x}"><b>${t}</b><span class="small">${both[x] ? status(both[x]) : v.home.closed ? "Wasn't done" : 'Not started'}</span></a></li>`)}</ul>`;
 /** On the Home tab, while there is something to do. */
 export function card(v, both, today) {
   if (v.home.closed || !v.me.lease) return '';

@@ -13,6 +13,7 @@ import { createListings } from './listings.js';
 import * as profilePages from './profile-views.js';
 import { createProfiles } from './profiles.js';
 import { KINDS, PHOTOS, createChecks } from './checks.js';
+import { addDays } from './dates.js';
 import * as checkPages from './check-views.js';
 import { homePage } from './home-page.js';
 import * as together from './people-views.js';
@@ -65,13 +66,14 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   });
   app.use(bodyLimit({ maxSize: MAX_FILE + 1024 * 1024, onError: (c) => c.html(render(c, 'Too large', views.problem('That file is too large', 'Files can be up to 10 MB.')), 413) }));
 
-  const waitingFor = (u) => listings.waiting(u) + openings.waiting(u);
+  /** Everything waiting on one person, in every home, enquiry and roommate conversation. */
+  const waitingFor = (u) => listings.waiting(u) + openings.waiting(u) + core.homesOf(u).reduce((n, h) => n + core.waiting(h.id, u), 0);
   function render(c, title, body, more = {}) {
     const flash = getCookie(c, 'flash'); if (flash) deleteCookie(c, 'flash', { path: '/' });
     const user = c.get('user');
     // Only pages with a map may talk to the map service, and only to it.
     if (more.map) c.header('content-security-policy', MAP_RULES);
-    return views.page({ title, body, user, waiting: user ? waitingFor(user.id) : 0, flash, version: assets.version, ...more });
+    return views.page({ title, body, user, waiting: user ? waitingFor(user.id) : 0, path: c.req.path, flash, version: assets.version, ...more });
   }
   const show = (c, title, body, more) => c.html(render(c, title, body, more));
   const back = (c, path, flash) => { if (flash) setCookie(c, 'flash', flash, { ...cookie, maxAge: 30 }); return c.redirect(path, 303); };
@@ -129,7 +131,8 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     if (co) { profiles.keep(id, u); tell(id, u, 'Someone joined your home', 'joined your home on Good Terms.', '', core.peopleIn(id)); return back(c, `/h/${id}`, "You've joined. Everyone in this home can see what you add here."); }
     profiles.keep(id); tell(id, c.get('user').id, 'You\'re both on Good Terms', 'joined your home.'); return back(c, `/h/${id}`, 'You\'ve joined. Everything here is shared between the two of you.');
   });
-  app.get('/homes', (c) => { const u = c.get('user'); return show(c, 'Your homes', views.homes(core.homesOf(u.id).map((h) => { core.sweep(h.id); return { ...h, waiting: core.waiting(h.id, u.id) }; }))); });
+  app.get('/homes', (c) => { const u = c.get('user'); const list = core.homesOf(u.id).map((h) => { core.sweep(h.id); return { ...h, waiting: core.waiting(h.id, u.id) }; });
+    return show(c, 'My homes', views.homes(list, pages.yours(listings.yours(u.id), core.today(), openingPages.yours({ toAnswer: openings.toAnswer(u.id), asked: openings.asked(u.id) })))); });
   app.get('/homes/new', (c) => show(c, 'Add a home', views.newHome()));
   app.post('/homes/new', async (c) => { const f = await form(c); return c.redirect(`/h/${core.createHome(c.get('user').id, f.role, f)}`, 303); });
 
@@ -166,7 +169,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
 
   // ---- Profiles ----
   const ROLE = ':role{renter|landlord}';
-  app.get('/profile', (c) => { const u = c.get('user').id; return show(c, 'Your profiles', profilePages.index({ renter: profiles.get(u, 'renter'), landlord: profiles.get(u, 'landlord') })); });
+  app.get('/profile', (c) => c.redirect('/account', 303));
   app.get(`/profile/${ROLE}`, (c) => {
     const u = c.get('user').id, role = c.req.param('role'), p = profiles.get(u, role); if (!p) return c.redirect(`/profile/${role}/edit`, 303);
     return show(c, `Your ${role} profile`, profilePages.mine({ role, card: profiles.card(u, role), hidden: p.hidden, reference: profiles.reference(u, role), references, origin: appUrl }), { role });
@@ -193,13 +196,14 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     return Promise.all(list.map(async (x) => cleanJpeg(Buffer.from(await x.arrayBuffer())) ?? (() => { throw new UserError('Please choose JPEG photos.'); })()));
   }
   const savePhotos = async (id, user, list) => { for (const p of list) { const key = randomUUID(); await files.put(key, p); listings.addPhoto(id, user, key); } };
-  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today(), waitingFor(me(c))), { map: true }); });
+  app.get('/listings', (c) => { const f = c.req.query(); return show(c, 'Places to rent', pages.browse(listings.browse(f), f, core.today()), { map: true }); });
   app.get('/listings/find-address', async (c) => {
     const { q = '', area = '', province } = c.req.query(); if (q.trim().length < 4) return c.json({ found: [] });
     try { limit(`find:${me(c)}`, 40, 36e5); } catch (e) { return c.json({ message: e.message }, 429); }
     try { return c.json({ found: await places.search(q.slice(0, 160), area.slice(0, 40), rulesFor(core.checkProvince(province)).name) }); } catch (e) { console.error('Address lookup failed', e.message); return c.json({}, 502); }
   });
-  app.get('/listings/yours', (c) => show(c, 'Your listings and enquiries', pages.yours(listings.yours(me(c)), core.today(), waitingFor(me(c)), openingPages.yours({ toAnswer: openings.toAnswer(me(c)), asked: openings.asked(me(c)) }))));
+  // Older links. Everything now sits on one page.
+  app.get('/listings/yours', (c) => c.redirect('/homes', 303));
   app.get('/listings/new', (c) => show(c, 'List a place', pages.form({ today: core.today() }), { role: 'landlord', map: true }));
   app.post('/listings/new', async (c) => {
     limit(`list:${me(c)}`, 10, 864e5); const f = await form(c), photos = await readPhotos(f, 8), id = listings.publish(me(c), f);
@@ -219,11 +223,12 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   app.post('/listings/:id/photos', async (c) => { const id = num(c, 'id'), list = await readPhotos(await form(c), listings.room(id, me(c))); if (!list.length) throw new UserError('Please choose a photo.'); await savePhotos(id, me(c), list); return back(c, `/listings/${id}`, 'Added.'); });
   app.post('/listings/:id/photos/:photo/delete', async (c) => { await files.del([listings.removePhoto(num(c, 'id'), me(c), num(c, 'photo'))].filter((k) => !k.startsWith('sample:'))); return back(c, `/listings/${num(c, 'id')}`, 'Removed.'); });
   app.post('/listings/:id/renew', (c) => { listings.renew(num(c, 'id'), me(c)); return back(c, `/listings/${num(c, 'id')}`, 'It will show for 45 more days.'); });
-  app.post('/listings/:id/close', (c) => { listings.close(num(c, 'id'), me(c)); return back(c, '/listings/yours', 'Taken down. Everyone who asked has been told.'); });
+  app.post('/listings/:id/close', (c) => { listings.close(num(c, 'id'), me(c)); return back(c, '/homes', 'Taken down. Everyone who asked has been told.'); });
   app.post('/listings/:id/report', async (c) => {
     limit(`report:${me(c)}`, 10, 864e5); const id = num(c, 'id'), added = listings.report(id, me(c), await form(c));
     if (added && moderator) void mailer.send(moderator, 'A listing was reported', `Please take a look:\n\n${appUrl}/reports\n`); return back(c, `/listings/${id}`, 'Thank you. We\'ll take a look.');
   });
+  const SAID = { accept: 'Viewing booked.', pick: 'Viewing booked.', offer: 'Times sent.', others: 'Times sent.', rent: 'Offer sent.', agree: 'Accepted. Next, sign the lease together.', confirm: "Confirmed. We've let them know.", retract: 'Offer taken back.', decline: "We've let them know.", withdraw: "We've let them know." };
   const WELCOME = 'You both confirmed. Welcome to your shared home.';
   /** Adds the other person's profile, and their contact details only while an accepted offer stands. */
   const withPeople = (e, u) => { const role = e.role === 'renter' ? 'landlord' : 'renter'; return { ...e, profile: profiles.card(e.other.id, role), contact: e.signing ? { theirs: profiles.details(e.other.id, role), ready: profiles.ready(u, e.role) } : null }; };
@@ -273,7 +278,7 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
       : step === 'agree' ? ['Your offer was accepted', 'accepted your offer. Sign the lease together, then both confirm it here.'] : step === 'rent' ? ["You've been offered a place", 'offered you this place. Take a look at the terms.'] : ['Update', "replied. Open Good Terms to see what's next."];
     if (e.stage === 'joined') profiles.keep(e.home_id);
     nudge(c, id, subject, line);
-    return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, WELCOME) : back(c, `/enquiries/${id}`, 'Updated.');
+    return e.stage === 'joined' ? back(c, `/h/${e.home_id}`, WELCOME) : back(c, `/enquiries/${id}`, SAID[step] ?? 'Sent.');
   });
   app.get('/reports', (c) => (isModerator(c) ? show(c, 'Moderator', pages.moderator(listings.reports(), listings.sampleCount(), openingPages.reports(openings.reports()))) : missing(c)));
   app.post('/samples/:what{add|remove}', async (c) => {
@@ -298,10 +303,10 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
   // A roommate who isn't on the lease has no part in the rent, the lease or the record.
   for (const p of ['/lease', '/lease/*', '/rent/*', '/record', '/record/*', '/check', '/check/*', '/changes', '/changes/*', '/place', '/claims', '/invite']) home.use(p, async (c, next) => { if (!c.get('v').me.lease) return missing(c); await next(); });
   home.get('/version', (c) => c.json({ rev: c.get('v').home.rev }));
-  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; const both = checksOf(c); return frame(c, '', v.home.label, views.html`${checkPages.card(v, both, core.dayAt(id))}${views.homeTab({ v, checkTurn: both.in?.turn || both.out?.turn, items: core.items(id), today: core.dayAt(id), change: v.me.lease ? core.change(id) : null, leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${profiles.homeDetails(v).map((p) => profilePages.contact(p.name, p.list))}${together.people({ find: openings.forHome(id, me(c)), v, invites: core.coInvites(id, v.me.user_id), change: v.me.lease ? core.change(id) : null, origin: appUrl })}`); });
+  home.get('/', (c) => { const v = c.get('v'), id = v.home.id; const both = checksOf(c); return frame(c, '', v.home.label, views.html`${checkPages.card(v, both, core.dayAt(id))}${views.homeTab({ v, items: core.items(id), today: core.dayAt(id), change: v.me.lease ? core.change(id) : null, leaseWaiting: core.leaseWaiting(id, v.me.user_id), claims: core.record(v.me.user_id, v.me.role, id).open.filter((x) => x.status === 'claimed') })}${profiles.homeDetails(v).map((p) => profilePages.contact(p.name, p.list))}${together.people({ find: openings.forHome(id, me(c)), v, invites: core.coInvites(id, v.me.user_id), change: v.me.lease ? core.change(id) : null, origin: appUrl })}`); });
   home.get('/messages', (c) => frame(c, '/messages', 'Messages', views.messagesTab({ v: c.get('v'), list: core.messages(...ids(c)), late: Boolean(db.get('SELECT 1 FROM message_starts WHERE home_id=? AND user_id=? AND after_id>0', ...ids(c))) })));
   const visible = (change, v) => (change?.data.add && !change.data.add.lease && v.me.role === 'landlord' ? null : change); // the renters decide on their own roommates
-  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, check: checkPages.summary(v, checksOf(c)), lease: core.lease(...ids(c)), rents: core.rentRows(id), change: visible(core.change(id), v), today: core.dayAt(id), files: db.all('SELECT f.*, u.name AS by_name FROM files f JOIN users u ON u.id=f.user_id WHERE home_id=? AND item_id IS NULL AND f.id NOT IN (SELECT file_id FROM check_photos) ORDER BY f.id DESC', id) })); });
+  home.get('/lease', (c) => { const v = c.get('v'), id = v.home.id; return frame(c, '/lease', 'Lease', views.leaseTab({ v, check: checkPages.summary(v, checksOf(c), Boolean(v.home.lease_end) && core.dayAt(id) >= addDays(v.home.lease_end, -60)), lease: core.lease(...ids(c)), rents: core.rentRows(id), change: visible(core.change(id), v), today: core.dayAt(id), files: db.all('SELECT f.*, u.name AS by_name FROM files f JOIN users u ON u.id=f.user_id WHERE home_id=? AND item_id IS NULL AND f.id NOT IN (SELECT file_id FROM check_photos) ORDER BY f.id DESC', id) })); });
   home.get('/record', (c) => { const v = c.get('v'), { me } = v, id = v.home.id, side = v.them.filter((p) => p.lease);
     return frame(c, '/record', 'Record', views.html`${views.recordTab({ v, mine: core.record(me.user_id, me.role, id), theirs: side.map((p) => ({ name: views.first(p.name), ...core.record(p.user_id, p.role, id) })), all: core.record(me.user_id, me.role), shares: core.shares(me.user_id, me.role), origin: appUrl })}${profilePages.promises(v, profiles.promises(id, me), side.map((p) => ({ name: views.first(p.name), list: profiles.promises(id, p) })))}`); });
 
@@ -334,11 +339,12 @@ export function createApp({ db, mailer, files, assets, appUrl, production = fals
     return back(c, `/h/${id}`, c.get('v').other ? `Sent to ${views.join(c.get('v').them.map((p) => p.name))}.` : 'Saved. They\'ll see it once they join.');
   });
   home.post('/items/:item/praise', async (c) => { core.praise(...ids(c), Number(c.req.param('item')), (await form(c)).word); return back(c, `/h/${ids(c)[0]}`); });
+  const DONE = { note: 'Note added.', offer: 'Times sent.', move: 'Times sent.', pick: "That time is set.", others: "We've asked for other times.", done: "Marked as done. They'll confirm it.", noaccess: "Noted. They'll be asked if they agree.", confirm: 'Thank you. This is finished.', notyet: "Thank you. We've let them know.", withdraw: 'Cancelled.' };
   home.post('/items/:item/:action', async (c) => {
     const f = await form(c), [id, user] = ids(c), action = c.req.param('action'), before = c.get('v').me.role;
     const it = core.act(id, user, Number(c.req.param('item')), action, { ...f, slots: slots(f) });
     if (action !== 'note' && turnRole(it) !== before && turnRole(it)) tell(id, user, `Your turn: ${it.title}`, 'updated this, and it\'s now with you.');
-    return back(c, `/h/${id}`, action === 'note' ? 'Note added.' : 'Updated.');
+    return back(c, `/h/${id}`, DONE[action] ?? 'Sent.');
   });
   home.post('/claims', async (c) => { const [id, user] = ids(c); core.claimVisit(id, user, (await form(c)).day); tell(id, user, 'Please take a look at your record', 'reported something that needs your view. It only counts if you agree.'); return back(c, `/h/${id}`, 'Sent. It counts only if they agree.'); });
   home.post('/messages', async (c) => {

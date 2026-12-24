@@ -58,7 +58,7 @@ test('a quiet place, or one not looked up yet, gets a wide circle and no list of
   let t = (await s.may.get(place)).text; assert.match(t, wide); assert.ok(!/Living score/.test(t)); up = true;
   await runJobs({ core: s.core, mailer: s.mailer, appUrl: '', places: { around: async (p) => town(p, 3) } }); assert.ok(s.db.get('SELECT nearby FROM listing_spots').nearby); t = (await s.may.get(place)).text; assert.match(t, wide); assert.ok(!/Living score|Grocer/.test(t));
   await s.dan.post(`${place}/edit`, { ...PLACE, ...PIN }); assert.ok(s.db.get('SELECT nearby FROM listing_spots').nearby, 'saving without moving the pin keeps what was found');
-  assert.match((await s.dan.post(`${place}/edit`, { ...PLACE, lat: '40.7', lng: '-74' })).text, /outside Canada/); assert.equal((await s.dan.post(`${place}/edit`, { ...PLACE, lat: '', lng: '' })).status, 303); assert.equal(s.db.get('SELECT count(*) n FROM listing_spots').n, 0); assert.match((await s.dan.get(place)).text, /Put this place on the map/);
+  assert.match((await s.dan.post(`${place}/edit`, { ...PLACE, lat: '40.7', lng: '-74' })).text, /outside Canada/); assert.equal((await s.dan.post(`${place}/edit`, { ...PLACE, lat: '', lng: '' })).status, 303); assert.equal(s.db.get('SELECT count(*) n FROM listing_spots').n, 0); assert.match((await s.dan.get(place)).text, /Put it on the map/);
 });
 test('near me sorts by distance and skips what is far away or not on the map', async () => {
   const s = await market({ places: places() }), add = async (title, lat, lng) => s.dan.post('/listings/new', { ...PLACE, province: 'NS', title, lat, lng }); await add('Close by', '44.65', '-63.58'); await add('Dartmouth side', '44.67', '-63.50'); await add('Far off', '46.23', '-63.12');

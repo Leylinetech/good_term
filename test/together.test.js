@@ -99,7 +99,7 @@ test('a renter can move out while the others carry on', async () => {
   await m.post(`${home}/rent/2027-02`, { day: '2027-02-01' }); await d.post(`${home}/rent/2027-02/agree`, { day: '2027-02-01' });
   assert.match((await m.get(home)).text, /not a notice to the landlord/); assert.equal((await m.post(`${home}/leave`)).to, '/homes');
   assert.equal((await m.get(home)).status, 404); assert.equal(s.core.record(s.idOf('Maya'), 'renter').kept, 1, 'the record goes with them');
-  assert.equal(s.sent.filter((x) => /left your shared home/.test(x.subject)).length, 3); assert.ok((await m.get('/homes')).text.includes('Add the home'));
+  assert.equal(s.sent.filter((x) => /left your shared home/.test(x.subject)).length, 3); assert.ok((await m.get('/homes')).text.includes('Add a home you already rent'));
   const page = (await d.get(home)).text; assert.match(page, /renting to Lee and Sam/); assert.ok(!/>Maya</.test(page));
   s.days(28); for (const [p, email, password] of [[l, 'lee@example.test', 'long enough 3'], [r, 'sam@example.test', 'long enough 3'], [d, 'daniel@example.test', 'long enough 1']]) await p.post('/login', { email, password }); // they were signed out by now
   await l.post(`${home}/rent/2027-03`, { day: '2027-03-01' }); await d.post(`${home}/rent/2027-03/agree`, { day: '2027-03-01' }); assert.deepEqual([s.area('Lee', 'renter', 'rent'), s.area('Maya', 'renter', 'rent')], [[2, 2], [1, 1]]);

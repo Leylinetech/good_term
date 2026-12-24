@@ -29,8 +29,20 @@ test('every page of a home opens for both people, joined or not, open or closed'
   }
   for (const p of ['/homes', '/homes/new', '/account']) assert.equal((await d.get(p)).status, 200);
 });
+test('a new person is asked what they want to do, and everything of theirs is on one page', async () => {
+  const s = setup(), p = s.person(); await p.post('/signup', { name: 'Sam', email: 'sam@example.test', password: 'long enough 3' });
+  const first = (await p.get('/homes')).text; for (const x of ['Find a place to rent', 'Rent out a place', 'Add a home you already rent']) assert.ok(first.includes(x), x);
+  for (const [old, to] of [['/listings/yours', '/homes'], ['/profile', '/account']]) { const r = await p.get(old); assert.equal(r.status, 303); assert.equal(r.to, to); }
+  const { d, m, home } = await s.pair(); assert.ok(!(await m.get('/homes')).text.includes('What would you like to do?'));
+  await m.post(`${home}/items`, { title: 'Fan', room: 'Bathroom' }); assert.match((await d.get('/homes')).text, /My homes, 1 waiting on you[^]*1 for you/); assert.ok(!/<\/h1>0/.test((await d.get('/homes')).text));
+});
+test('the lease question waits until it is useful, but is always there to open', async () => {
+  const s = setup(), { d, home } = await s.pair(), id = s.db.get('SELECT id FROM homes').id, set = (day) => s.db.run('UPDATE homes SET lease_end=? WHERE id=?', day, id), page = async () => (await d.get(`${home}/lease`)).text;
+  set(s.core.dayAt(id).replace(/^\d+/, (y) => Number(y) + 1)); assert.match(await page(), /<summary>What happens after/); assert.doesNotMatch(await page(), /Move-out check<\/b>/);
+  set(s.core.dayAt(id)); assert.match(await page(), /<h2>What happens after/); assert.match(await page(), /Move-out check<\/b>/);
+});
 test('the Home tab points to things waiting in the Lease tab', async () => {
-  const s = setup(), { d, m, home } = await s.pair(); assert.match((await d.get(home)).text, /Nothing is waiting on you/);
+  const s = setup(), { d, m, home } = await s.pair(); assert.match((await d.get(home)).text, /All clear/);
   await m.post(`${home}/lease`, { answer: 'year' }); assert.match((await d.get(home)).text, /1 thing for you in the Lease tab/); assert.ok(!/Stay for another year/.test((await d.get(`${home}/lease`)).text));
 });
 test('a private test needs the sign-up code or a working invitation', async () => {

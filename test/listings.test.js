@@ -12,7 +12,7 @@ test('from listing to a shared home', async () => {
   const s = await market(), eve = await s.join('Eve');
   let page = (await s.may.get('/listings')).text; assert.match(page, /\$2,300/); assert.ok(!page.includes('<b>flat')); assert.ok(!page.includes('Hidden Lane'));
   assert.ok(!(await s.may.get(s.place)).text.includes('Hidden Lane'));
-  const at = await s.ask(s.may), other = await s.ask(eve); assert.match((await s.dan.get('/homes')).text, /Listings \(2\)/);
+  const at = await s.ask(s.may), other = await s.ask(eve); assert.match((await s.dan.get('/homes')).text, /My homes, 2 waiting on you/);
   page = (await s.dan.get(at)).text; assert.match(page, /Your turn/); assert.match(page, /Hello there/); assert.ok(!(await s.may.get(at)).text.includes('Hidden Lane'));
   assert.equal((await s.step(s.may, at, 'accept', { slot: 0 })).status, 400, 'only the landlord accepts');
   await s.step(s.dan, at, 'accept', { slot: 1 }); page = (await s.may.get(at)).text; assert.match(page, /Hidden Lane/); assert.match(page, /Viewing booked/);
@@ -83,7 +83,7 @@ test('reminders for enquiries go to whoever is holding things up, once', async (
 test('leaving removes listings, photos and enquiries', async () => {
   const s = await market(), f = new FormData(); f.set('photos', new File([JPEG], 'a.jpg')); await s.dan.post(`${s.place}/photos`, f); const at = await s.ask(s.may), key = s.db.get('SELECT key FROM listing_photos').key; assert.ok(await s.files.get(key));
   assert.match((await s.may.get('/account/export')).text, /Hello there/); await s.dan.post('/account/delete', { password: 'long enough 1' });
-  assert.equal((await s.may.get(at)).status, 404); assert.equal((await s.may.get('/listings/yours')).status, 200); assert.equal(await s.files.get(key), null); for (const t of ['listings', 'enquiries', 'enquiry_messages', 'listing_photos']) assert.equal(s.db.get(`SELECT count(*) n FROM ${t}`).n, 0, t);
+  assert.equal((await s.may.get(at)).status, 404); assert.equal((await s.may.get('/homes')).status, 200); assert.equal(await s.files.get(key), null); for (const t of ['listings', 'enquiries', 'enquiry_messages', 'listing_photos']) assert.equal(s.db.get(`SELECT count(*) n FROM ${t}`).n, 0, t);
 });
 test('sample listings are marked, work like real ones, and can all be removed', async () => {
   const s = await market({ moderator: 'dan@example.test' }); assert.equal((await s.may.post('/samples/add')).status, 404); assert.equal((await s.may.post('/samples/remove')).status, 404);
@@ -97,16 +97,16 @@ test('the shared home opens for both once each has confirmed', async () => {
   await s.step(s.dan, at, 'accept', { slot: 0 }); await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' });
   for (const p of [s.may, s.dan]) assert.equal((await s.step(p, at, 'confirm')).status, 400, 'not before the offer is accepted');
   assert.equal((await s.step(s.dan, at, 'agree')).status, 400, 'only the renter accepts'); await s.step(s.may, at, 'agree'); assert.equal((await s.step(s.may, at, 'agree')).status, 400);
-  for (const p of [s.may, s.dan]) { const x = (await p.get(at)).text; assert.match(x, /Your turn/); assert.match(x, /it&#39;s rented|it's rented/); assert.match((await p.get('/homes')).text, /Listings \(\d\)/); }
+  for (const p of [s.may, s.dan]) { const x = (await p.get(at)).text; assert.match(x, /Your turn/); assert.match(x, /it&#39;s rented|it's rented/); assert.match((await p.get('/homes')).text, /My homes, \d waiting on you/); }
   const old = seq(); await s.step(s.may, at, 'confirm'); assert.equal(homes(), 0); assert.equal((await s.step(s.may, at, 'confirm')).status, 400, 'one person counts once'); assert.equal(homes(), 0);
   assert.ok(!/Your turn/.test((await s.may.get(at)).text)); assert.match((await s.dan.get(at)).text, /May confirmed/); assert.equal((await eve.post(`${at}/confirm`, { seq: old })).status, 400); assert.ok(!/no longer available/.test((await eve.get(other)).text));
   const home = (await s.dan.post(`${at}/confirm`, { seq: old })).to; assert.match(home, /^\/h\/\d+$/); assert.equal(homes(), 1);
   assert.equal((await s.may.get(at)).to, home, 'the one who was waiting is taken there too'); assert.equal((await s.may.get(at)).status, 200, 'the conversation stays readable afterwards');
-  for (const p of [s.may, s.dan]) assert.match((await p.get(home)).text, /share this home/); assert.equal((await s.may.post(`${at}/confirm`, { seq: old })).to, home); assert.equal(homes(), 1); assert.match((await eve.get(other)).text, /no longer available/);
+  for (const p of [s.may, s.dan]) assert.match((await p.get(home)).text, /Moving in\? Check the home together/); for (const p of [s.may, s.dan]) assert.doesNotMatch((await p.get('/homes')).text, /waiting on you/, 'nothing is left over once the deal is done'); assert.equal((await s.may.post(`${at}/confirm`, { seq: old })).to, home); assert.equal(homes(), 1); assert.match((await eve.get(other)).text, /no longer available/);
 });
 test('either person can step back before both have confirmed, and both are reminded', async () => {
   const s = await market(), at = await s.ask(s.may), offer = async () => { await s.step(s.dan, at, 'rent', { rent: '2300', rent_day: '1' }); await s.step(s.may, at, 'agree'); }, run = () => runJobs({ core: s.core, mailer: s.mailer, appUrl: URL_ });
-  await s.step(s.dan, at, 'accept', { slot: 0 }); await offer(); await s.step(s.may, at, 'confirm'); await s.step(s.dan, at, 'retract'); await offer(); assert.match((await s.dan.get(at)).text, /Not yet[^]*Not yet/, 'a new offer starts over');
+  await s.step(s.dan, at, 'accept', { slot: 0 }); await offer(); await s.step(s.may, at, 'confirm'); await s.step(s.dan, at, 'retract'); await offer(); { const x = (await s.dan.get(at)).text; assert.match(x, /Yes, it&#39;s rented|Yes, it's rented/, 'a new offer starts over'); assert.doesNotMatch(x, /confirmed it&#39;s rented\. Confirm too|You&#39;ve confirmed\. Once/); };
   s.sent.length = 0; s.days(7); await run(); await run(); assert.deepEqual(s.sent.map((x) => x.to).sort(), ['dan@example.test', 'may@example.test']);
   await s.step(s.dan, at, 'confirm'); await s.step(s.may, at, 'withdraw'); assert.equal((await s.step(s.may, at, 'confirm')).status, 400); assert.equal(s.db.get('SELECT count(*) n FROM homes').n, 0); assert.match((await s.may.get('/listings')).text, /Sunny/);
 });

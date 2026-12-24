@@ -10,7 +10,7 @@ const both = async () => { const s = await market(); assert.equal((await s.may.p
 test('each step reveals only what it should', async () => {
   const s = await both(), eve = await s.join('Eve'), at = await s.ask(s.may), other = await s.ask(eve);
   const hidden = async (when, pages) => { for (const [p, path] of pages) { const r = await p.get(path); assert.equal(r.status, 200, path); assert.ok(!AGREED.test(r.text), `${when}: ${path}`); } };
-  const all = [[s.may, '/listings'], [s.may, s.place], [s.may, at], [s.may, '/listings/yours'], [s.dan, at], [s.dan, '/listings/yours'], [s.dan, s.place], [eve, s.place], [eve, other]];
+  const all = [[s.may, '/listings'], [s.may, s.place], [s.may, at], [s.may, '/homes'], [s.dan, at], [s.dan, '/homes'], [s.dan, s.place], [eve, s.place], [eve, other]];
   await hidden('asking', all); let page = (await s.dan.get(at)).text; for (const x of [/quiet building/, /Up to \$2,400/, /Pay rent by the due date/, /New here/]) assert.match(page, x);
   page = (await eve.get(s.place)).text; for (const x of [/2 homes/, /2019/, /first person who has seen it/, /Finish repairs/]) assert.match(page, x);
   await s.step(s.dan, at, 'accept', { slot: 0 }); await hidden('viewing', all);
@@ -41,7 +41,7 @@ test('viewings and answers build a picture without stars', async () => {
   const s = await both(), at = await s.ask(s.may); await s.step(s.dan, at, 'offer', s.times(2)); await s.step(s.may, at, 'pick', { slot: 0 });
   assert.equal((await s.dan.post(`${at}/viewing/came`)).status, 400, 'not before the viewing'); s.days(3); assert.match((await s.dan.get(at)).text, /Did May come/);
   await s.dan.post(`${at}/viewing/came`); assert.match((await s.dan.get(at)).text, /Answered on time 1 of 1 time\.[^]*Came to 1 of 1 viewing\./); assert.equal((await s.dan.post(`${at}/viewing/missed`)).status, 400);
-  await s.may.post(`${at}/viewing/missed`); assert.match((await s.dan.get('/homes')).text, /Listings \(1\)/); assert.ok(!/Came to/.test((await s.may.get(s.place)).text), 'nothing counts yet');
+  await s.may.post(`${at}/viewing/missed`); assert.match((await s.dan.get('/homes')).text, /My homes, 1 waiting on you/); assert.ok(!/Came to/.test((await s.may.get(s.place)).text), 'nothing counts yet');
   assert.equal((await s.may.post(`${at}/viewing/right`)).status, 400, 'only the person it is about'); await s.dan.post(`${at}/viewing/wrong`); s.days(9); await s.may.post('/login', { email: 'may@example.test', password: 'long enough 1' });
   assert.ok(!/Came to/.test((await s.may.get(s.place)).text), 'a disagreement never counts');
 });

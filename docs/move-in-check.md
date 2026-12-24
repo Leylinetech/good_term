@@ -2,7 +2,7 @@
 
 The renter and landlord go through the home room by room and write down what they each see, with photos. Once everyone on the lease agrees, the check locks. At the end, the move-out check shows the move-in notes beside the new ones.
 
-It is on the **Lease** tab, and on the **Home** tab for a home's first 30 days or while a check is open.
+It is on the **Lease** tab, and on the **Home** tab for a home's first 30 days or while a check is open. The move-out check joins the Lease tab for the last 60 days of a lease, once it's started, or from **Moving out?** at any time.
 
 ## How it works
 

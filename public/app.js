@@ -10,6 +10,10 @@ document.addEventListener('click', async (e) => {
     try { await navigator.clipboard.writeText(input.value); b.textContent = 'Copied'; } catch { input.select(); }
   }
 });
+for (const l of document.querySelectorAll('[data-reveal]')) {
+  l.hidden = false;
+  l.querySelector('input').addEventListener('change', (e) => { l.closest('form').querySelector('[name=password]').type = e.target.checked ? 'text' : 'password'; });
+}
 // Shrinks photos before sending, and turns them into JPEGs.
 document.addEventListener('change', async (e) => {
   const input = e.target; if (!input.matches?.('[data-shrink]') || !input.files.length) return;
